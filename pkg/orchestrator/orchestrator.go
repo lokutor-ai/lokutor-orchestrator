@@ -636,7 +636,10 @@ func (o *Orchestrator) SetLanguage(session *ConversationSession, lang Language) 
 
 // languageCodeToName maps language codes to human-readable names for LLM prompts.
 func languageCodeToName(lang Language) string {
-	switch lang {
+	if r, ok := RegionOf(lang); ok {
+		return r.Name
+	}
+	switch lang.Base() {
 	case LanguageEn:
 		return "English"
 	case LanguageEs:

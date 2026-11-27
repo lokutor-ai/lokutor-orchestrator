@@ -75,7 +75,7 @@ func (c *Conversation) SetLanguageByString(language string) error {
 		LanguageRo: true, LanguageRu: true, LanguageSk: true, LanguageSl: true,
 		LanguageSv: true, LanguageTr: true, LanguageUk: true, LanguageVi: true,
 	}
-	if !validLanguages[lang] {
+	if !validLanguages[lang.Base()] { // a region ("es-AR") is its base language's
 		return fmt.Errorf("invalid language: %s", language)
 	}
 	c.session.mu.Lock()

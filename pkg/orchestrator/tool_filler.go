@@ -15,7 +15,19 @@ import (
 // register. Each is at least three words: the synthesiser cannot condition a one- or two-word
 // fragment on the language token, and it comes out sounding English.
 func toolFillerPool(lang Language) []string {
-	switch lang {
+	if latAmSpanish(lang) { // no "vale", and no verb form that differs between tú and vos
+		return []string{
+			"Un momento, ya lo reviso.",
+			"Bueno, ya lo miro.",
+			"Dame un segundo.",
+			"Claro, lo busco ahora mismo.",
+			"Un segundito, ya lo verifico.",
+			"A ver, ya lo busco.",
+			"Ahora mismo lo reviso.",
+			"Un momentito, que lo busco.",
+		}
+	}
+	switch lang.Base() {
 	case LanguageEs:
 		return []string{
 			"Un momento, lo miro.",

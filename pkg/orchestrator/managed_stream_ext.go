@@ -959,7 +959,10 @@ func (ms *ManagedStream) SetClientVAD(enabled bool) {
 // seconds, so the caller does not sit in silence. (The line spoken while a tool runs is
 // ms.toolFiller, tool_filler.go.)
 func thinkingFillerForLang(lang Language) string {
-	switch lang {
+	if latAmSpanish(lang) {
+		return "Mmm, dame un momento para pensarlo."
+	}
+	switch lang.Base() {
 	case LanguageEs:
 		return "Mmm, déjame pensarlo un momento."
 	case LanguageCa:
@@ -983,7 +986,10 @@ func thinkingFillerForLang(lang Language) string {
 
 // gotItForLang is the acknowledgement said when the model answers a tool result with no words.
 func gotItForLang(lang Language) string {
-	switch lang {
+	if latAmSpanish(lang) {
+		return "Bueno."
+	}
+	switch lang.Base() {
 	case LanguageEs:
 		return "Vale."
 	case LanguageCa:

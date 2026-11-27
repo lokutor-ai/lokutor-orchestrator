@@ -19,6 +19,12 @@ func speakingSection(langName string) string {
 	if s, ok := speakingByLanguage[langName]; ok {
 		return s
 	}
+	if r, ok := regionByName(langName); ok { // a regional language (language_regions.go)
+		if r.LatAm {
+			return speakingLatAm(r.Place)
+		}
+		return speakingByLanguage["Spanish"]
+	}
 	return speakingAnyLanguage
 }
 

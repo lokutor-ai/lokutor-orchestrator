@@ -3587,7 +3587,7 @@ func recogniserFillerVerdict(transcript string, lang Language, audioDuration tim
 	if norm == "" || kind == 0 {
 		return fillerNone
 	}
-	english := lang == LanguageEn || lang == ""
+	english := lang.Base() == LanguageEn || lang == ""
 	switch {
 	case overAgent, kind == fillerHesitation:
 		return fillerDiscard
@@ -4215,7 +4215,10 @@ func (ms *ManagedStream) speakResponse(ctx context.Context, text string, gen int
 // thing to mirror back. Deliberately short and free of apology: the caller needs to know they were
 // not heard and should repeat, not to sit through a sentence about it.
 func notHeardPrompt(lang Language) string {
-	switch lang {
+	if latAmSpanish(lang) { // the conditional is the same with tú and vos
+		return "Perdón, no te escuché bien. ¿Me lo podrías repetir?"
+	}
+	switch lang.Base() {
 	case "es":
 		return "Perdona, no te he oído bien. ¿Puedes repetirlo?"
 	case "ca":
