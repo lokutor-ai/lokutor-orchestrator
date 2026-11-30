@@ -11,7 +11,7 @@ import (
 )
 
 // Backchannels (2026-11-19): while the caller talks, the agent makes the small listener sounds a person makes in
-// the pauses ("mhm", "ajá", "ah", a soft "oh...", a rising "oh!"), in its own voice, about a quarter of a second
+// the pauses ("mhm", "mm", "ah", a soft "oh...", a rising "oh!"), in its own voice, about a quarter of a second
 // into a pause, as a person does.
 //
 // WHEN. On the caller's own pause, from the VAD's frames, not from a transcript: once a pause after a speech run

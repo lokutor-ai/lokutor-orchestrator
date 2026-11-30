@@ -32,22 +32,22 @@ const (
 
 // backchannelWords spell the sounds and give each language its carrier words; a language not here gets carriers made of
 // sounds only, and no word.
-type backchannelWords struct{ mhm, aha, ah, oh, mm, yes, goOn, sorry, really string }
+type backchannelWords struct{ mhm, ah, oh, mm, yes, goOn, sorry, really string }
 
 var backchannelLangs = map[string]backchannelWords{
-	"es": {"Mhm", "Ajá", "Ah", "Oh", "Mm", "sí", "te sigo", "lo siento", "¿De verdad?"},
-	"en": {"Mhm", "Aha", "Ah", "Oh", "Mm", "yeah", "go on", "I'm sorry", "Really?"},
-	"ca": {"Mhm", "Ahà", "Ah", "Oh", "Mm", "sí", "t'escolto", "ho sento", "De debò?"},
-	"gl": {"Mhm", "Ahá", "Ah", "Oh", "Mm", "si", "sigue", "síntoo", "De verdade?"},
-	"eu": {"Mhm", "Aha", "Ah", "O", "Mm", "bai", "jarraitu", "sentitzen dut", "Benetan?"},
-	"pt": {"Mhm", "Ahã", "Ah", "Oh", "Mm", "sim", "continue", "lamento", "A sério?"},
-	"fr": {"Mhm", "Ah oui", "Ah", "Oh", "Mm", "oui", "je vous écoute", "je suis désolé", "Vraiment ?"},
-	"it": {"Mhm", "Ah sì", "Ah", "Oh", "Mm", "sì", "la seguo", "mi dispiace", "Davvero?"},
-	"de": {"Mhm", "Aha", "Ah", "Oh", "Mm", "ja", "erzählen Sie", "das tut mir leid", "Wirklich?"},
-	"nl": {"Mhm", "Aha", "Ah", "O", "Mm", "ja", "ga door", "wat vervelend", "Echt?"},
-	"pl": {"Mhm", "Aha", "Ach", "Och", "Mm", "tak", "słucham", "przykro mi", "Naprawdę?"},
-	"ro": {"Mhm", "Aha", "A", "Oh", "Mm", "da", "continuați", "îmi pare rău", "Serios?"},
-	"ru": {"Мгм", "Ага", "А", "О", "Мм", "да", "слушаю", "мне жаль", "Правда?"},
+	"es": {"Mhm", "Ah", "Oh", "Mm", "sí", "te sigo", "lo siento", "¿De verdad?"},
+	"en": {"Mhm", "Ah", "Oh", "Mm", "yeah", "go on", "I'm sorry", "Really?"},
+	"ca": {"Mhm", "Ah", "Oh", "Mm", "sí", "t'escolto", "ho sento", "De debò?"},
+	"gl": {"Mhm", "Ah", "Oh", "Mm", "si", "sigue", "síntoo", "De verdade?"},
+	"eu": {"Mhm", "Ah", "O", "Mm", "bai", "jarraitu", "sentitzen dut", "Benetan?"},
+	"pt": {"Mhm", "Ah", "Oh", "Mm", "sim", "continue", "lamento", "A sério?"},
+	"fr": {"Mhm", "Ah", "Oh", "Mm", "oui", "je vous écoute", "je suis désolé", "Vraiment ?"},
+	"it": {"Mhm", "Ah", "Oh", "Mm", "sì", "la seguo", "mi dispiace", "Davvero?"},
+	"de": {"Mhm", "Ah", "Oh", "Mm", "ja", "erzählen Sie", "das tut mir leid", "Wirklich?"},
+	"nl": {"Mhm", "Ah", "O", "Mm", "ja", "ga door", "wat vervelend", "Echt?"},
+	"pl": {"Mhm", "Ach", "Och", "Mm", "tak", "słucham", "przykro mi", "Naprawdę?"},
+	"ro": {"Mhm", "A", "Oh", "Mm", "da", "continuați", "îmi pare rău", "Serios?"},
+	"ru": {"Мгм", "А", "О", "Мм", "да", "слушаю", "мне жаль", "Правда?"},
 }
 
 type backchannelItem struct {
@@ -64,13 +64,13 @@ func backchannelCarriers(lang Language) []backchannelItem {
 	w, ok := backchannelLangs[l]
 	if !ok {
 		return []backchannelItem{
-			{BackchannelNeutral, "Mhm, mhm."}, {BackchannelNeutral, "Aha, mhm."}, {BackchannelAck, "Ah, mm."},
+			{BackchannelNeutral, "Mhm, mhm."}, {BackchannelNeutral, "Mm, mhm."}, {BackchannelAck, "Ah, mm."},
 			{BackchannelSympathy, "Oh... mm."}, {BackchannelSympathy, "Mm... mm."}, {BackchannelSurprise, "Oh? Mm."},
 		}
 	}
 	return []backchannelItem{
 		{BackchannelNeutral, w.mhm + ", " + w.yes + ", " + w.goOn + "."},
-		{BackchannelNeutral, w.aha + ", " + w.goOn + "."},
+		{BackchannelNeutral, w.mm + ", " + w.yes + ", " + w.goOn + "."},
 		{BackchannelAck, w.ah + ", " + w.yes + ", " + w.goOn + "."},
 		{BackchannelSympathy, w.oh + "... " + w.sorry + "."},
 		{BackchannelSympathy, w.mm + "... " + w.sorry + "."},
@@ -371,7 +371,7 @@ func scoreBackchannelSound(clip, take []float64, rate int, category string) (boo
 	}
 	gapMax := 0.06
 	if category == BackchannelNeutral {
-		gapMax = 0.13 // aha, mm-hm dip in the middle
+		gapMax = 0.13 // mm-hm dips in the middle
 	}
 	slope, voiced := pitchSlopeSemitones(clip, rate)
 	ok := dur >= 0.15 && dur <= maxDur && levelDB >= -14 && levelDB <= 6 && longestGap(clip, rate) <= gapMax &&

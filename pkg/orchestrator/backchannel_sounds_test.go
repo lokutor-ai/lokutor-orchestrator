@@ -104,7 +104,7 @@ func TestBackchannelSoundsWithoutTimingsAndWithoutCarriers(t *testing.T) {
 	}
 	for _, it := range backchannelCarriers("sw") {
 		first := strings.ToLower(strings.Trim(strings.Fields(it.text)[0], ",.?"))
-		if first != "mhm" && first != "aha" && first != "ah" && first != "oh" && first != "mm" {
+		if first != "mhm" && first != "ah" && first != "oh" && first != "mm" {
 			t.Fatalf("a carrier for an unknown language starts with %q", first)
 		}
 	}
@@ -170,5 +170,24 @@ func TestBackchannelSoundsOnTheCallCachedAndRemadeForANewLanguage(t *testing.T) 
 	tts.mu.Unlock()
 	if last != LanguageEn {
 		t.Fatalf("remade in %q, want en", last)
+	}
+}
+
+// No listener sound is an "aha" in any language (Dani 2026-11-30: "nobody says aha like that"); the neutral ones are "mhm" and "mm".
+func TestNoAhaListenerSound(t *testing.T) {
+	for lang := range backchannelLangs {
+		for _, it := range backchannelCarriers(Language(lang)) {
+			first := strings.ToLower(strings.Trim(strings.Fields(it.text)[0], ",.?¿"))
+			for _, bad := range []string{"aha", "ajá", "ahà", "ahá", "ahã", "ага"} {
+				if first == bad {
+					t.Fatalf("%s carrier %q starts with %q", lang, it.text, first)
+				}
+			}
+		}
+	}
+	for _, it := range backchannelCarriers("sw") {
+		if strings.HasPrefix(strings.ToLower(it.text), "aha") {
+			t.Fatalf("fallback carrier %q", it.text)
+		}
 	}
 }
