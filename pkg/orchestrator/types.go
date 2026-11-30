@@ -540,6 +540,13 @@ type Config struct {
 	// at least backchannelHoldMinInterval apart. Off: the rule as before (backchannel.go).
 	BackchannelInHolds bool
 
+	// BackchannelRefresh makes each listener sound again after it plays (2026-11-30, the owner: one recording per sound
+	// "keeps sounding the same"). The played clip's carrier phrase is synthesised once more in the background, as a
+	// background request (up to 3 takes, until one passes the bank's checks), and replaces it for this call and the
+	// process cache, so the next play of that sound is another recording. It applies to the dead-air sound too. Off:
+	// each call's sounds are the ones made at its start.
+	BackchannelRefresh bool
+
 	// DeadAirGuardMs: when the reply's first audio is not out this long after the end-of-turn gate committed the turn,
 	// the agent makes one short sound from the call's own backchannel bank, in its voice ("ah", "mm"; the sound the
 	// agent's model last picked when it fits a speaker about to answer, else "ah"), as a person does while they find the

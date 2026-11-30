@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"strings"
@@ -16,6 +17,7 @@ type toneTTS struct {
 	MockTTSProvider
 	rate      int
 	noTimings bool
+	vary      bool // each request a slightly different pitch: another take, not the same recording
 	calls     int32
 	inflight  int32
 	maxIn     int32
@@ -28,7 +30,11 @@ func (t *toneTTS) StreamSynthesizeVisemes(ctx context.Context, text string, voic
 	if !IsBackgroundSynthesis(ctx) {
 		panic("the call's sounds were synthesised as if they were the reply")
 	}
-	atomic.AddInt32(&t.calls, 1)
+	call := atomic.AddInt32(&t.calls, 1)
+	base := 180.0
+	if t.vary {
+		base += 4 * float64(call%10)
+	}
 	n := atomic.AddInt32(&t.inflight, 1)
 	defer atomic.AddInt32(&t.inflight, -1)
 	for {
@@ -59,7 +65,7 @@ func (t *toneTTS) StreamSynthesizeVisemes(ctx context.Context, text string, voic
 		vis = append(vis, Viseme{ID: 10, Name: "aa", Start: float64(len(x)) / float64(t.rate), End: float64(len(x)+n) / float64(t.rate)})
 		ph := 0.0
 		for i := 0; i < n; i++ {
-			f0 := 180 * math.Pow(2, semis*float64(i)/float64(n)/12)
+			f0 := base * math.Pow(2, semis*float64(i)/float64(n)/12)
 			ph += 2 * math.Pi * f0 / float64(t.rate)
 			env := math.Min(1, math.Min(float64(i), float64(n-i))/(0.02*float64(t.rate)))
 			x = append(x, (0.3*math.Sin(ph)+0.1*math.Sin(2*ph))*env)
@@ -189,5 +195,89 @@ func TestNoAhaListenerSound(t *testing.T) {
 		if strings.HasPrefix(strings.ToLower(it.text), "aha") {
 			t.Fatalf("fallback carrier %q", it.text)
 		}
+	}
+}
+
+// Each clip keeps the carrier phrase it was cut from, so a played sound can be made again from it.
+func TestBackchannelBankKnowsEachClipsCarrier(t *testing.T) {
+	b, _, err := generateBackchannelBank(WithBackgroundSynthesis(context.Background()), &toneTTS{rate: 16000}, "F1", "es", 16000)
+	if err != nil || b == nil {
+		t.Fatalf("bank %v err %v", b, err)
+	}
+	for cat, clips := range b.Clips {
+		if len(b.Items[cat]) != len(clips) {
+			t.Fatalf("%s: %d clips, %d carriers", cat, len(clips), len(b.Items[cat]))
+		}
+	}
+	if got := b.Items[BackchannelAck][0]; got != "Ah, sí, te sigo." {
+		t.Fatalf("ack carrier %q", got)
+	}
+}
+
+// With BackchannelRefresh a played sound is made again (Dani 2026-11-30: one recording per sound "keeps sounding the
+// same"): one background request, the new take replaces the played clip in the call's bank and the process cache, the
+// other clips and the old bank stay as they were; off, nothing is asked.
+func TestAPlayedSoundIsMadeAgain(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		resetBCCache()
+		tts := &toneTTS{rate: 16000, vary: true}
+		cfg := DefaultConfig()
+		cfg.Backchannels = true
+		cfg.BackchannelRefresh = on
+		orch := NewWithVAD(&MockSTTProvider{}, &bcPickLLM{}, tts, &bcVAD{}, cfg)
+		ms := orch.NewManagedStream(context.Background(), NewConversationSession("gen"))
+		ms.SetPlaybackRate(16000)
+		orch.SetLanguage(ms.session, LanguageEs)
+		var bank *BackchannelBank
+		for i := 0; i < 400 && bank == nil; i++ {
+			if bank = ms.ensureBackchannelBank(); bank == nil {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		if bank == nil {
+			t.Fatal("no sounds made on the call")
+		}
+		before := atomic.LoadInt32(&tts.calls)
+		old := append([]byte(nil), bank.Clips[BackchannelAck][0]...)
+		ms.refreshBackchannelSound(bank, BackchannelAck, 0)
+		var nb *BackchannelBank
+		for i := 0; i < 400; i++ {
+			if b := ms.ensureBackchannelBank(); b != bank {
+				nb = b
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !on {
+			time.Sleep(50 * time.Millisecond)
+			if nb != nil || atomic.LoadInt32(&tts.calls) != before {
+				t.Fatal("a sound was made again with BackchannelRefresh off")
+			}
+			ms.Close()
+			continue
+		}
+		if nb == nil {
+			t.Fatal("the played sound was not replaced")
+		}
+		if got := atomic.LoadInt32(&tts.calls) - before; got != 1 {
+			t.Fatalf("%d requests to make one sound again, want 1 (its first take passes)", got)
+		}
+		if bytes.Equal(nb.Clips[BackchannelAck][0], old) {
+			t.Fatal("the new take is the same recording")
+		}
+		if !bytes.Equal(bank.Clips[BackchannelAck][0], old) {
+			t.Fatal("the bank other calls share was changed in place")
+		}
+		for cat, clips := range bank.Clips {
+			for i := range clips {
+				if (cat != BackchannelAck || i != 0) && !bytes.Equal(nb.Clips[cat][i], clips[i]) {
+					t.Fatalf("%s %d changed too", cat, i)
+				}
+			}
+		}
+		if bcCacheGet(string(VoiceF1)+"|"+string(LanguageEs)+"|16000") != nb {
+			t.Fatal("the process cache still holds the old sound")
+		}
+		ms.Close()
 	}
 }

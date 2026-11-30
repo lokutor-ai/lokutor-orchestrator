@@ -155,7 +155,7 @@ func generateBackchannelBank(ctx context.Context, tts VisemeTTSProvider, voice V
 		}
 	}
 	wg.Wait()
-	out := &BackchannelBank{SampleRate: rate, Clips: map[string][][]byte{}}
+	out := &BackchannelBank{SampleRate: rate, Clips: map[string][][]byte{}, Items: map[string][]string{}}
 	var firstErr error
 	requests := 0
 	for i, it := range items {
@@ -181,12 +181,44 @@ func generateBackchannelBank(ctx context.Context, tts VisemeTTSProvider, voice V
 		}
 		if best != nil {
 			out.Clips[it.category] = append(out.Clips[it.category], best)
+			out.Items[it.category] = append(out.Items[it.category], it.text)
 		}
 	}
 	if len(out.Clips) == 0 {
 		return nil, requests, firstErr
 	}
 	return out, requests, nil
+}
+
+// regenerateBackchannelSound makes one sound again from its carrier phrase (Config.BackchannelRefresh): takes one at a
+// time, up to backchannelGenTakes, until one passes the checks the bank's sounds passed (scoreBackchannelSound); its
+// sound is cut and levelled as theirs were. Returns the clip (nil when no take passed) and the requests made.
+func regenerateBackchannelSound(ctx context.Context, tts VisemeTTSProvider, voice Voice, lang Language, rate int,
+	it backchannelItem) ([]byte, int, error) {
+	var lastErr error
+	for t := 0; t < backchannelGenTakes; t++ {
+		var buf []byte
+		var vis []Viseme
+		err := tts.StreamSynthesizeVisemes(ctx, it.text, voice, lang,
+			func(c []byte) error { buf = append(buf, c...); return nil },
+			func(v []Viseme) { vis = append(vis, v...) })
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return nil, t + 1, err
+			}
+			continue
+		}
+		x := pcmToFloat(buf)
+		clip := cutFirstSound(x, rate, vis)
+		if clip == nil {
+			continue
+		}
+		if ok, _, levelled := scoreBackchannelSound(clip, x, rate, it.category); ok {
+			return floatToPCM(levelled), t + 1, nil
+		}
+	}
+	return nil, backchannelGenTakes, lastErr
 }
 
 func pcmToFloat(b []byte) []float64 {

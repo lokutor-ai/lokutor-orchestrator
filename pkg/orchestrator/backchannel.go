@@ -71,10 +71,37 @@ const (
 	BackchannelNone     = "none"
 )
 
-// BackchannelBank is one voice's listener sounds in one language: PCM16 mono at SampleRate, by category.
+// BackchannelBank is one voice's listener sounds in one language: PCM16 mono at SampleRate, by category. Items, when
+// present, is the carrier phrase each clip was cut from (parallel to Clips), so a played sound can be made again
+// (Config.BackchannelRefresh).
 type BackchannelBank struct {
 	SampleRate int
 	Clips      map[string][][]byte
+	Items      map[string][]string
+}
+
+// withClip is a copy of the bank with one clip replaced; the bank itself is never changed (calls and the process cache
+// share it).
+func (b *BackchannelBank) withClip(cat string, idx int, clip []byte) *BackchannelBank {
+	nb := &BackchannelBank{SampleRate: b.SampleRate, Clips: make(map[string][][]byte, len(b.Clips)), Items: b.Items}
+	for c, cl := range b.Clips {
+		nb.Clips[c] = append([][]byte(nil), cl...)
+	}
+	nb.Clips[cat][idx] = clip
+	return nb
+}
+
+// pickClip is the index of a clip to play: at random, never the one played last when the category has another.
+func pickClip(clips [][]byte, last []byte) int {
+	i := rand.Intn(len(clips))
+	if len(clips) > 1 && sameBytes(clips[i], last) {
+		for j, c := range clips {
+			if !sameBytes(c, last) {
+				return j
+			}
+		}
+	}
+	return i
 }
 
 // BackchannelBankProvider gives a voice's bank, or nil when the voice has none (yet). The host's TTS provider
@@ -132,6 +159,9 @@ type backchannelState struct {
 	loading   bool
 	bankRetry time.Time // a load that found no bank is tried again from here
 	lastClip  []byte
+	// a played sound being made again (BackchannelRefresh): one at a time per call
+	refreshing bool
+	refreshes  int
 
 	// the pick
 	pick       string
@@ -264,7 +294,7 @@ func errString(err error) string {
 
 // resampleBank converts every clip to rate (linear: these are short, band-limited sounds).
 func resampleBank(b *BackchannelBank, rate int) *BackchannelBank {
-	out := &BackchannelBank{SampleRate: rate, Clips: map[string][][]byte{}}
+	out := &BackchannelBank{SampleRate: rate, Clips: map[string][][]byte{}, Items: b.Items}
 	for cat, clips := range b.Clips {
 		for _, c := range clips {
 			out.Clips[cat] = append(out.Clips[cat], resamplePCM16(c, b.SampleRate, rate))
@@ -522,15 +552,8 @@ func (ms *ManagedStream) backchannelAfterVAD(chunk []byte, isSpeaking bool, now 
 		return
 	}
 	ms.bc.mu.Lock()
-	clip := clips[rand.Intn(len(clips))]
-	if len(clips) > 1 && sameBytes(clip, ms.bc.lastClip) {
-		for _, c := range clips {
-			if !sameBytes(c, ms.bc.lastClip) {
-				clip = c
-				break
-			}
-		}
-	}
+	idx := pickClip(clips, ms.bc.lastClip)
+	clip := clips[idx]
 	stale := pick != "" && pickText != latest
 	ms.bc.lastAt, ms.bc.speech, ms.bc.lastClip = now, 0, clip
 	ms.bc.plays++
@@ -549,6 +572,54 @@ func (ms *ManagedStream) backchannelAfterVAD(chunk []byte, isSpeaking bool, now 
 	ms.logger.Info("Backchannel played", "category", cat, "pick", pick, "pick_stale", stale,
 		"pick_age_ms", ageMs(ms.bc.pickAt, now, pick), "pause_ms", pause.Milliseconds(),
 		"audio_ms", ms.pcmDuration(clip).Milliseconds(), "speech_ms", speechMs, "eou_rule", rule)
+	ms.refreshBackchannelSound(bank, cat, idx)
+}
+
+// refreshBackchannelSound makes the sound just played again, in the background (Config.BackchannelRefresh; the owner,
+// 2026-11-30: one recording per sound "keeps sounding the same"): its carrier phrase is synthesised once more and cut
+// as the bank's were (regenerateBackchannelSound), and the new take replaces the played one, in this call's bank and in
+// the process cache, so the next time that sound plays it is another recording. One at a time per call; a take that
+// fails its checks, or a voice or language that changed meanwhile, leaves the bank as it was.
+func (ms *ManagedStream) refreshBackchannelSound(bank *BackchannelBank, cat string, idx int) {
+	if ms.orch == nil || !ms.orch.config.BackchannelRefresh || bank == nil {
+		return
+	}
+	gen, ok := ms.orch.tts.(VisemeTTSProvider)
+	if !ok {
+		return
+	}
+	items := bank.Items[cat]
+	if idx < 0 || idx >= len(items) || items[idx] == "" || idx >= len(bank.Clips[cat]) {
+		return
+	}
+	voice, lang := ms.backchannelVoiceLang()
+	key := string(voice) + "|" + string(lang)
+	ms.bc.mu.Lock()
+	if ms.bc.refreshing || ms.bc.bank != bank || ms.bc.bankKey != key {
+		ms.bc.mu.Unlock()
+		return
+	}
+	ms.bc.refreshing = true
+	ms.bc.mu.Unlock()
+	item := backchannelItem{category: cat, text: items[idx]}
+	go func() {
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(WithBackgroundSynthesis(ms.ctx), backchannelGenTimeout)
+		clip, requests, err := regenerateBackchannelSound(ctx, gen, voice, lang, bank.SampleRate, item)
+		cancel()
+		ms.bc.mu.Lock()
+		ms.bc.refreshing = false
+		swapped := clip != nil && ms.bc.bank == bank && ms.bc.bankKey == key
+		if swapped {
+			nb := bank.withClip(cat, idx, clip)
+			ms.bc.bank = nb
+			ms.bc.refreshes++
+			bcCachePut(key+"|"+itoa(bank.SampleRate), nb)
+		}
+		ms.bc.mu.Unlock()
+		ms.logger.Info("Backchannel: sound made again", "category", cat, "replaced", swapped, "requests", requests,
+			"ms", time.Since(started).Milliseconds(), "error", errString(err))
+	}()
 }
 
 // noteEOURuleForBackchannel keeps the end-of-turn gate's decision for the pause it was taken in (logEOUDecision).

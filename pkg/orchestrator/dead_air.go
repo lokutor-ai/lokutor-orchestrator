@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"math/rand"
 	"time"
 )
 
@@ -91,15 +90,8 @@ func (ms *ManagedStream) deadAirGuardFire(seq int, committed time.Time) {
 		return
 	}
 	ms.bc.mu.Lock()
-	clip := clips[rand.Intn(len(clips))]
-	if len(clips) > 1 && sameBytes(clip, ms.bc.lastClip) {
-		for _, c := range clips {
-			if !sameBytes(c, ms.bc.lastClip) {
-				clip = c
-				break
-			}
-		}
-	}
+	idx := pickClip(clips, ms.bc.lastClip)
+	clip := clips[idx]
 	ms.bc.lastClip, ms.bc.lastAt = clip, now
 	ms.bc.mu.Unlock()
 	if !ms.emitBackchannelAudio(clip) {
@@ -107,4 +99,5 @@ func (ms *ManagedStream) deadAirGuardFire(seq int, committed time.Time) {
 	}
 	ms.logger.Info("Dead-air guard: sound played", "category", cat, "pick", pick, "since_commit_ms", waited,
 		"audio_ms", ms.pcmDuration(clip).Milliseconds())
+	ms.refreshBackchannelSound(bank, cat, idx)
 }
