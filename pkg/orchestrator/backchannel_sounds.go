@@ -202,11 +202,12 @@ func regenerateBackchannelSound(ctx context.Context, tts VisemeTTSProvider, voic
 		err := tts.StreamSynthesizeVisemes(ctx, it.text, voice, lang,
 			func(c []byte) error { buf = append(buf, c...); return nil },
 			func(v []Viseme) { vis = append(vis, v...) })
+		if ctx.Err() != nil {
+			// the call ended (a cancelled synthesis returns nil and no audio, by the provider contract): stop here
+			return nil, t + 1, ctx.Err()
+		}
 		if err != nil {
 			lastErr = err
-			if ctx.Err() != nil {
-				return nil, t + 1, err
-			}
 			continue
 		}
 		x := pcmToFloat(buf)

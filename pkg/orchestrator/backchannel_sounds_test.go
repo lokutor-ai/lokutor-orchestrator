@@ -281,3 +281,15 @@ func TestAPlayedSoundIsMadeAgain(t *testing.T) {
 		ms.Close()
 	}
 }
+
+// A call that ends while its sound is being made again stops at the first take (production 2026-11-30: three empty takes
+// in 67 ms after the session closed).
+func TestRemakingASoundStopsWhenTheCallEnds(t *testing.T) {
+	tts := &toneTTS{rate: 16000}
+	ctx, cancel := context.WithCancel(WithBackgroundSynthesis(context.Background()))
+	cancel()
+	clip, requests, err := regenerateBackchannelSound(ctx, tts, "F1", "es", 16000, backchannelItem{category: BackchannelAck, text: "Ah, sí, te sigo."})
+	if clip != nil || requests != 1 || err == nil {
+		t.Fatalf("clip %v, %d requests, err %v: want none, 1, the context's error", clip != nil, requests, err)
+	}
+}
