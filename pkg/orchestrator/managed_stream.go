@@ -2754,16 +2754,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		return
 	}
 
-	// Turn-time RAG: if a RAG provider is configured, retrieve relevant context
-	// for the user's transcript and inject it into context before the LLM call
-	// (LiveKit pattern — avoids extra tool round-trips).
-	ms.injectRagContext(ctx, transcript)
-
-	ms.mu.Lock()
-	ms.ckCacheMs = time.Since(ms.sttEndTime).Milliseconds()
-	ms.mu.Unlock()
-
-	ms.armDeadAirGuard(seq)
+	ms.beginAnswer(ctx, seq, transcript)
 
 	switch ms.directed(ctx, transcript) {
 	case directedChanged:
@@ -3356,6 +3347,23 @@ func (ms *ManagedStream) handleInterrupt() {
 // when nothing matches. The cost is real and it is on the critical path, which
 // is the honest trade — it replaces a tool call that cost an entire extra LLM
 // round trip plus a filler utterance to cover the gap.
+// beginAnswer starts the answer to committed utterance seq: the dead-air guard's clock first, so it times the caller's
+// wait from the commit, then the turn-time knowledge lookup (injectRagContext), which can run inline on the critical path.
+// The guard used to be armed after the lookup: with a 700 ms lookup and a 400 ms guard the sound came 1.1 s after the
+// commit while the log said since_commit_ms 401 (found by Sadiq's agents against a slow knowledge base, 2026-11-30).
+func (ms *ManagedStream) beginAnswer(ctx context.Context, seq int, transcript string) {
+	ms.armDeadAirGuard(seq)
+
+	// Turn-time RAG: if a RAG provider is configured, retrieve relevant context
+	// for the user's transcript and inject it into context before the LLM call
+	// (LiveKit pattern — avoids extra tool round-trips).
+	ms.injectRagContext(ctx, transcript)
+
+	ms.mu.Lock()
+	ms.ckCacheMs = time.Since(ms.sttEndTime).Milliseconds()
+	ms.mu.Unlock()
+}
+
 func (ms *ManagedStream) injectRagContext(ctx context.Context, transcript string) {
 	if ms.orch == nil || ms.orch.rag == nil {
 		return

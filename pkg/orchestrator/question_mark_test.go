@@ -108,3 +108,32 @@ func TestEmptyTranscriptUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Portuguese, Italian and French statements that open with an article, a copula or "and" stay statements (68% / 59% /
+// 22% of the marks the old lists added were on statements, 2026-11-30), and the openers that do ask still ask.
+func TestQuestionMarkPortugueseItalianFrenchStatementsStayStatements(t *testing.T) {
+	for _, c := range []struct {
+		lang     Language
+		in, want string
+	}{
+		{"pt", "O meu nome é Ana Silva.", "O meu nome é Ana Silva."},
+		{"pt", "É verdade, já paguei.", "É verdade, já paguei."},
+		{"pt", "Tem um problema com a encomenda.", "Tem um problema com a encomenda."},
+		{"pt", "Quer marcar para amanhã.", "Quer marcar para amanhã?"},
+		{"pt", "Qual é o horário.", "Qual é o horário?"},
+		{"it", "Sono Marco, ho una prenotazione.", "Sono Marco, ho una prenotazione."},
+		{"it", "E poi ho chiamato ieri.", "E poi ho chiamato ieri."},
+		{"it", "Che bello.", "Che bello."},
+		{"it", "Vuoi che ti richiami.", "Vuoi che ti richiami?"},
+		{"it", "Come posso pagare.", "Come posso pagare?"},
+		{"fr", "Quand tu veux, je suis là.", "Quand tu veux, je suis là."},
+		{"fr", "Veux-tu venir demain.", "Veux-tu venir demain?"},
+		{"fr", "Est-ce que vous êtes ouverts.", "Est-ce que vous êtes ouverts?"},
+		{"fr", "Comment ça marche.", "Comment ça marche?"},
+		{"de", "Möchtest du einen Termin.", "Möchtest du einen Termin?"},
+	} {
+		if got := restoreQuestionMark(c.in, c.lang); got != c.want {
+			t.Errorf("%s %q -> %q, want %q", c.lang, c.in, got, c.want)
+		}
+	}
+}

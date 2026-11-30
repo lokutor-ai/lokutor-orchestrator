@@ -48,6 +48,14 @@ var interrogativeOpeners = map[string][]string{
 		"puedes", "podrías", "podéis", "tienes", "tenéis", "eres", "estás",
 		"sabes", "sabéis", "quieres", "queréis", "necesitas",
 	},
+	// German, French, Italian and Portuguese: only words that open a question nearly every time they open an
+	// utterance, measured on 2026-11-30 on the TTS corpus' conversational lines (vendor_corpus texts_<lang>_passes,
+	// questions with their own "?" against statements and exclamations, which the recogniser also ends with a full stop).
+	// The lists before kept articles, copulas and conjunctions ("o", "é", "sono", "e", "che", "hai") and marked
+	// 68% (pt), 59% (it), 22% (fr) and 6% (de) of the question marks they added on statements: "O meu nome é Ana
+	// Silva." reached the model as a question (reported by Sadiq's agents, 2026-11-30). Kept: openers with at least
+	// ~90% questions; added: second-person wants and modals that were missing ("quer" 113/113, "vuoi" 70/70,
+	// "möchtest" 23/23). French inverted forms ("veux-tu", "est-ce") are judged by their hyphen (frenchInversion).
 	"de": {
 		"was", "warum", "wann", "wo", "wer", "wen", "wem", "wessen", "welche",
 		"welcher", "welches", "wie", "wieso", "weshalb",
@@ -56,29 +64,18 @@ var interrogativeOpeners = map[string][]string{
 		"hast", "hat", "haben", "hatte",
 		"darf", "soll", "sollte", "wird", "werden", "würde",
 		"gibt",
+		"möchtest", "möchten", "willst", "magst",
 	},
 	"fr": {
-		"quoi", "que", "qu'est", "pourquoi", "quand", "où", "qui", "quel",
-		"quelle", "quels", "quelles", "comment", "combien",
-		"est", "es", "sont", "était",
-		"peux", "peut", "pouvez", "pourrais", "pourriez",
-		"as", "a", "avez", "avons",
-		"y",
+		"quoi", "pourquoi", "où", "qui", "quel", "quels", "quelles", "comment", "combien",
 	},
 	"it": {
-		"cosa", "che", "perché", "perche", "quando", "dove", "chi", "quale",
-		"quali", "come", "quanto", "quanti",
-		"è", "e", "sono", "era",
-		"puoi", "può", "potresti", "potrebbe",
-		"hai", "ha", "avete",
-		"ci",
+		"cosa", "dove", "chi", "quale", "quali", "qual", "come", "quanti", "quante",
+		"vuoi", "volete",
 	},
 	"pt": {
-		"o", "que", "porquê", "porque", "quando", "onde", "quem", "qual",
-		"quais", "como", "quanto", "quantos",
-		"é", "são", "era",
-		"podes", "pode", "poderia", "podem",
-		"tens", "tem", "têm", "há",
+		"qual", "quais", "como", "quem", "onde", "quantos", "quantas", "porquê",
+		"quer", "queres", "querem", "será",
 	},
 }
 
@@ -119,6 +116,9 @@ func restoreQuestionMark(transcript string, lang Language) string {
 	}
 	if !found && normalizeLangKey(lang) == "es" {
 		found = spanishPairOpens(first, strings.ToLower(strings.Trim(fields[1], ".,;:¿¡\"'()")))
+	}
+	if !found && normalizeLangKey(lang) == "fr" {
+		found = frenchInversion(first)
 	}
 	if !found {
 		return transcript
@@ -173,4 +173,19 @@ func normalizeLangKey(lang Language) string {
 		return "pt"
 	}
 	return ""
+}
+
+// frenchInversion reports whether a French utterance opens with an inverted verb and subject ("veux-tu", "pouvez-vous",
+// "a-t-il") or with "est-ce" / "qu'est-ce": the hyphen makes it a question, where the verb alone ("est", "a") opens
+// statements as often. 30/30 "veux-tu", 23/23 "qu'est-ce", 18/18 "est-ce", 13/13 "voulez-vous" on the corpus above.
+func frenchInversion(first string) bool {
+	if first == "est-ce" || first == "qu'est-ce" || first == "qu’est-ce" {
+		return true
+	}
+	for _, p := range []string{"-tu", "-vous", "-il", "-elle", "-ils", "-elles", "-on", "-je", "-nous"} {
+		if strings.HasSuffix(first, p) && len(first) > len(p)+1 {
+			return true
+		}
+	}
+	return false
 }

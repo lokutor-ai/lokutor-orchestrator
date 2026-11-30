@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -90,4 +91,27 @@ func TestDeadAirGuardUsesAnAnsweringPick(t *testing.T) {
 	if len(bcAudio(ms2, 100*time.Millisecond)) != 0 {
 		t.Fatal("two sounds back to back")
 	}
+}
+
+type slowRAG struct{ d time.Duration }
+
+func (r slowRAG) Retrieve(ctx context.Context, q string) (string, error) {
+	select {
+	case <-time.After(r.d):
+	case <-ctx.Done():
+	}
+	return "", nil
+}
+
+// The guard's clock starts at the commit, not after an inline knowledge lookup: with a 300 ms lookup and a 40 ms guard
+// the sound is out well before the lookup returns (it used to come 340 ms after the commit, logged as 40).
+func TestDeadAirGuardTimesFromTheCommitNotAfterTheLookup(t *testing.T) {
+	ms := deadAirStream(t, 40)
+	ms.orch.SetRAGProvider(slowRAG{300 * time.Millisecond})
+	done := make(chan struct{})
+	go func() { ms.beginAnswer(context.Background(), 4, "cuánto cuesta el envío"); close(done) }()
+	if a := bcAudio(ms, 200*time.Millisecond); len(a) == 0 {
+		t.Fatal("no sound 200 ms after the commit while the lookup was still running")
+	}
+	<-done
 }
