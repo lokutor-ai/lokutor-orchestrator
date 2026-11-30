@@ -2765,6 +2765,10 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 
 	ms.armDeadAirGuard(seq)
 
+	// The caller's words ride on the turn's synthesis context (WithTurnContext): a context-trained voice model reads them
+	// before speaking the reply. The speculative reply and the regular one both derive their synthesis from ctx.
+	ctx = WithTurnContext(ctx, transcript)
+
 	switch ms.directed(ctx, transcript) {
 	case directedChanged:
 		if ms.speculator != nil {
