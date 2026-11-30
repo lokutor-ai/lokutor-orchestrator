@@ -258,6 +258,27 @@ type Tool struct {
 // OpeningMessage). This constant only says "your turn".
 const OpeningTrigger = "The conversation has just started and you are speaking first. Open it now, in the configured language, following your own instructions."
 
+// IsOpeningTrigger reports whether a user message is the default opening trigger, as written or with the call's language
+// named in it (openingInstructionFor). Code that skips the trigger in a history must use this, not compare to
+// OpeningTrigger.
+func IsOpeningTrigger(content string) bool {
+	if content == OpeningTrigger {
+		return true
+	}
+	const head, tail = "The conversation has just started and you are speaking first. Open it now, in ", ", following your own instructions."
+	return strings.HasPrefix(content, head) && strings.HasSuffix(content, tail)
+}
+
+// openingInstructionFor names the call's language in the default opening trigger ("Open it now, in French, ..."): "the
+// configured language" alone left the model to infer it from the prompt, and a French or Polish call whose prompt or
+// examples leaned Spanish sometimes opened in Spanish (2026-11-30). An agent's own opening instruction is left as written.
+func openingInstructionFor(instr string, lang Language) string {
+	if instr != OpeningTrigger || !languageIsPinned(lang) {
+		return instr
+	}
+	return strings.Replace(instr, "in the configured language", "in "+languageCodeToName(lang), 1)
+}
+
 // resolveOpening decides how the bot's first turn is produced. Exactly one of
 // the two results is non-empty: a verbatim message to speak (no LLM call), or
 // the instruction to hand the LLM.

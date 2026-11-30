@@ -48,7 +48,7 @@ type openingLLMProvider struct {
 }
 
 func (r *openingLLMProvider) Complete(ctx context.Context, messages []Message, tools []Tool) (string, error) {
-	if len(messages) > 0 && messages[len(messages)-1].Content == OpeningTrigger {
+	if len(messages) > 0 && IsOpeningTrigger(messages[len(messages)-1].Content) {
 		r.once.Do(func() { close(r.openingStarted) })
 		select {
 		case <-time.After(r.openingDelay):

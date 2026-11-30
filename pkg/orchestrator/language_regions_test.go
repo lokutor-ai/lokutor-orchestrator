@@ -59,3 +59,19 @@ func TestSpeakingRulesNameTheCallsLanguage(t *testing.T) {
 		t.Fatal("Spanish keeps its own section and a call with no language the shared one")
 	}
 }
+
+// The default opening names a pinned language; an agent's own opening instruction, and a call with none pinned, are as written.
+func TestOpeningInstructionNamesTheLanguage(t *testing.T) {
+	if got := openingInstructionFor(OpeningTrigger, "fr"); !strings.Contains(got, "in French") || strings.Contains(got, "configured language") {
+		t.Fatalf("fr: %q", got)
+	}
+	if got := openingInstructionFor(OpeningTrigger, ""); got != OpeningTrigger {
+		t.Fatalf("no language: %q", got)
+	}
+	if !IsOpeningTrigger(openingInstructionFor(OpeningTrigger, "es-MX")) || !IsOpeningTrigger(OpeningTrigger) || IsOpeningTrigger("hola") {
+		t.Fatal("IsOpeningTrigger")
+	}
+	if got := openingInstructionFor("Greet them as Pepe.", "fr"); got != "Greet them as Pepe." {
+		t.Fatalf("own instruction: %q", got)
+	}
+}

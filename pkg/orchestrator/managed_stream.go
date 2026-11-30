@@ -730,7 +730,10 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 			if realTurn() {
 				return
 			}
-			ms.session.AddMessage("user", instr)
+			ms.session.mu.RLock()
+			lang := ms.session.CurrentLanguage
+			ms.session.mu.RUnlock()
+			ms.session.AddMessage("user", openingInstructionFor(instr, lang))
 			ms.runLLMAndTTS(ms.ctx, "")
 		}()
 	}

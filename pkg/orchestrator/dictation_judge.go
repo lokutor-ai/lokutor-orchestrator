@@ -111,7 +111,7 @@ func (ms *ManagedStream) unansweredWords() string {
 		if h[i].Role == "system" || h[i].Role == "tool" {
 			continue
 		}
-		if h[i].Role != "user" || h[i].Content == OpeningTrigger {
+		if h[i].Role != "user" || IsOpeningTrigger(h[i].Content) {
 			break
 		}
 		out = append([]string{h[i].Content}, out...)
