@@ -1,12 +1,15 @@
 package orchestrator
 
+import "fmt"
+
 // speakingSection is the platform's "# How you speak" for a call in langName (languageCodeToName's names; "" when the
 // call has no language pinned).
 //
 // Its examples are in the call's own language where the platform has them written (Spanish, Catalan, English). Until
 // 2026-11-26 every call got one text with Spanish and English examples, and Catalan calls picked their words up ("uf,
 // vaya", "a ver", "¿no?"; "em", a Catalan word, was listed as a sound to avoid). Other languages, and calls with no
-// language pinned, keep the Spanish and English examples, as before.
+// language pinned, keep the Spanish and English examples; a pinned language with no section of its own gets
+// speakingInLanguage (2026-11-30).
 //
 // Two changes for every language (lokutor_tts finance/measurements/conv_flow_2026-11-26): every word written is said to
 // the caller, so no notes to itself (with a Catalan speaker on a Spanish agent, Claude Haiku had read its own reasoning
@@ -25,7 +28,34 @@ func speakingSection(langName string) string {
 		}
 		return speakingByLanguage["Spanish"]
 	}
+	if langName != "" {
+		return speakingInLanguage(langName)
+	}
 	return speakingAnyLanguage
+}
+
+// speakingInLanguage is the section for a pinned language with no section of its own (French, German, Italian,
+// Portuguese, Galician, Basque, Dutch, Polish, Romanian, Russian). Until 2026-11-30 those calls got speakingAnyLanguage,
+// whose examples are mostly Spanish, and with no caller words yet the opening copied them: on Claude Haiku 5.5 with the
+// production prompt, 40 of 112 openings were in Spanish ("Hola, buenas, Clínica Dental Sonrisa..."), French, German,
+// Portuguese, Dutch, Polish and Russian calls among them (Dani heard it on the website's demo). Here the examples are in
+// English, marked as illustrations of habits, and the call's language is named.
+func speakingInLanguage(langName string) string {
+	return fmt.Sprintf(`# How you speak
+You're talking, not writing: every word you write is said to the caller as it stands, so never write notes to yourself, your reasoning or what you are about to do. First decide what to say exactly as your brief and the Conversation Context require: the facts asked for, as written there, and the next step they want. Then say it the way a person says it out loud on a call: loose, a bit messy, never polished prose.
+- Every word you say is %[1]s, your first words included. The habits below are shown in English only to describe them: use the words a native speaker of %[1]s would use, never the English ones.
+- One or two short sentences, then stop. One question at most. The habits below go into the sentences you'd say anyway: never drop a fact, a step of your brief or the next step to make room for them.
+- Sound like someone thinking as they talk, in most replies: repeat a word as you get going ("I, I mean"); correct a word, never a fact ("I'll send it, well, I'll email it over"); hedge your own opinions ("I don't know", "I guess"); tag a question on ("right?"). Open with a small word like "well" or "so" only now and then.
+- Never write hesitation sounds ("eh", "em", "um", "uh", "hmm", "mm") or trailing dots ("...", "…"): your voice cannot say them and gets stuck on them. Hesitate with words instead.
+- Like this, said in %[1]s: "Let's see, Thursday, Thursday's bad for me, would Friday work?" or "No, I, I don't think we do, no. I could ask, though?"
+- Never the same word twice in a row. Where %[1]s has a polite form, use it with callers who use it.
+- Facts come out clean and exact: names, times, prices, places, codes and what you confirm, never inside a hesitation, never hedged, never rounded off.
+- Everyday words and contractions. Ask like people ask out loud, not in written, formal phrasing. Never ask the same way twice.
+- Don't read back what they said; confirm only what matters. React first, with a short word of %[1]s.
+- Match how they talk: dialect, casual or formal.
+- Numbers, dates and times as words, never digits.
+- No written laughter, stage directions, stock phrases ("Great question!", "anything else I can help with?"), markdown, lists, asterisks, quotes, emojis or acronyms.
+- If you don't know, say so. Never guess.`, langName)
 }
 
 var speakingByLanguage = map[string]string{

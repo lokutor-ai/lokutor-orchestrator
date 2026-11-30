@@ -37,11 +37,16 @@ func TestSpeakingRulesAreInTheCallsLanguage(t *testing.T) {
 			t.Errorf("Spanish call: %q", w)
 		}
 	}
-	// Every other language, and a call with no language pinned, keeps the Spanish and English examples.
-	for _, p := range []string{buildSystemPrompt("persona", "French"), buildSystemPromptAutoLanguage("persona")} {
-		if !strings.Contains(p, "el jueves lo tengo fatal") || !strings.Contains(p, "I could ask, though?") {
-			t.Errorf("no examples:\n%s", p)
-		}
+	// A call with no language pinned keeps the Spanish and English examples. Every other pinned language gets English
+	// illustrations only, with its own name (2026-11-30: French, German, Portuguese... calls copied the Spanish ones).
+	auto := buildSystemPromptAutoLanguage("persona")
+	if !strings.Contains(auto, "el jueves lo tengo fatal") || !strings.Contains(auto, "I could ask, though?") {
+		t.Errorf("no examples:\n%s", auto)
+	}
+	french := buildSystemPrompt("persona", "French")
+	if strings.Contains(french, "el jueves lo tengo fatal") || !strings.Contains(french, "I could ask, though?") ||
+		!strings.Contains(french, "Every word you say is French") {
+		t.Errorf("French call:\n%s", french)
 	}
 }
 

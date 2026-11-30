@@ -40,3 +40,22 @@ func TestRegionalSpanishKeepsItsLanguageEverywhere(t *testing.T) {
 		t.Errorf("prompt: %s", p)
 	}
 }
+
+// A pinned language without a section of its own is named in its speaking rules, and those rules carry no Spanish
+// example for the model to copy (2026-11-30: French, German, Portuguese, Dutch, Polish and Russian calls opened in Spanish).
+func TestSpeakingRulesNameTheCallsLanguage(t *testing.T) {
+	for _, name := range []string{"French", "German", "Italian", "Portuguese", "Galician", "Basque", "Dutch", "Polish", "Romanian", "Russian"} {
+		s := speakingSection(name)
+		if !strings.Contains(s, "Every word you say is "+name) {
+			t.Fatalf("%s: the speaking rules do not name the language", name)
+		}
+		for _, es := range []string{"jueves", "a ver", "¿no?", "pues", "vale"} {
+			if strings.Contains(s, es) {
+				t.Fatalf("%s: a Spanish example %q is left in the speaking rules", name, es)
+			}
+		}
+	}
+	if speakingSection("Spanish") == speakingSection("French") || speakingSection("") != speakingAnyLanguage {
+		t.Fatal("Spanish keeps its own section and a call with no language the shared one")
+	}
+}
