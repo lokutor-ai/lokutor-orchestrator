@@ -553,6 +553,11 @@ type Config struct {
 	// words, and the reply follows it (dead_air.go). Never words: nothing is added to the reply or the conversation. 0: off.
 	DeadAirGuardMs int
 
+	// BackgroundSpeechDb: speech this many dB quieter than the caller's own (the median level of their last accepted
+	// turns) is someone else near them, a TV or a neighbour: it does not take the floor from the agent and is not
+	// answered as the caller's turn (background_speech.go). Server VAD only. 0: off, and nothing is measured.
+	BackgroundSpeechDb float64
+
 	// BackchannelPredictorPath: the learned backchannel-opportunity model (ONNX), run in SHADOW on calls with
 	// Backchannels on: it logs where it would fire beside the current rule and plays nothing (backchannel_shadow.go).
 	// Empty: not run. BackchannelPredictorThreshold: its lexical-head probability that counts as a fire (0.5 if unset).

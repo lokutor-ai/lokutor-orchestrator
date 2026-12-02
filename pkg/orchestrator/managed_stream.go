@@ -230,6 +230,8 @@ type ManagedStream struct {
 	// rate is noticeable.
 	sttSpeculative bool
 	specSTT        specSTT
+	// bg is the background speech guard (background_speech.go): the caller's level and the segment in progress.
+	bg backgroundGuard
 	// unconfirmed is the evidence of speech-level caller audio the VAD did not confirm (unconfirmed_speech.go).
 	unconfirmed unconfirmedSpeech
 	// lastVoicedAt is the last frame on which the VAD saw speech. The VAD
@@ -896,6 +898,8 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 
 	isSpeaking := ms.vad.IsSpeaking()
 	ms.vadSpeaking = isSpeaking
+	// Speech far quieter than the caller's own is held back from the floor (background_speech.go). Off: false, false.
+	bgHeld, bgUpgrade := ms.backgroundHold(event, isSpeaking, state)
 
 	// Echo correlation's near-end feed runs regardless of whether Turno is loaded, same reasoning
 	// as noteFarEndEcho in emitFrames — resample once, feed both.
@@ -927,7 +931,10 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 	}
 
 	if isSpeaking {
-		ms.closeConfirmationGateIfOpen()
+		// Background speech is not the caller resuming: a turn waiting to see if they go on keeps waiting.
+		if !bgHeld {
+			ms.closeConfirmationGateIfOpen()
+		}
 		ms.userAudio = append(ms.userAudio, chunk...)
 		ms.speechAudioBuf = append(ms.speechAudioBuf, chunk...)
 		ms.stopPlayThroughIfDue(time.Now())
@@ -955,13 +962,17 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 		// Spend the VAD hangover transcribing rather than waiting. By the time
 		// the hangover starts counting, every speech sample is already in the
 		// buffer — see speculative_stt.go.
-		ms.maybeSpeculateSTT()
-		ms.maybePrimeSTT()
+		// Not for speech held back as background (background_speech.go): it is dropped at its end, and a guess at it
+		// would spend recognition and language-model quota on a TV.
+		if !bgHeld {
+			ms.maybeSpeculateSTT()
+			ms.maybePrimeSTT()
+		}
 
 		// The audio-triggered guesses (this one and the pause trigger) only run when the hangover seed
 		// is off: they transcribe a fragment mid-sentence, rarely match the confirmed words (5-10% of
 		// turns used one), and held the executor so the seed was refused (2026-10-01 audit).
-		if ms.speculator != nil && ms.orch.config.SpeculativeLLM && !ms.hangoverSeedActive() {
+		if !bgHeld && ms.speculator != nil && ms.orch.config.SpeculativeLLM && !ms.hangoverSeedActive() {
 			speechDuration := time.Since(ms.userSpeakingSince)
 			if ms.speculator.ShouldSpeculate(speechDuration, ms.lastSpecAt) {
 				ms.startSpeculation()
@@ -1000,6 +1011,14 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 		ms.mu.Unlock()
 	case event != nil && event.Type == VADSpeechEnd:
 		ms.onVADEnd(state)
+	}
+	if bgUpgrade {
+		// Speech held back as background turned out loud enough to be the caller's: it takes the floor now, from the
+		// state the stream is in now (the agent may have finished synthesising meanwhile).
+		ms.mu.Lock()
+		now := ms.state
+		ms.mu.Unlock()
+		ms.takeFloor(now)
 	}
 
 	ms.backchannelAfterVAD(chunk, isSpeaking, time.Now())
@@ -1348,6 +1367,7 @@ func (ms *ManagedStream) onVADStart(prevState StreamState) {
 	if prevState != StateSpeaking && prevState != StateProcessing {
 		if !ms.userSpeechEnd.IsZero() && time.Since(ms.userSpeechEnd) < 200*time.Millisecond {
 			ms.logger.Info("VAD start ignored (cooldown)", "since_end_ms", time.Since(ms.userSpeechEnd).Milliseconds())
+			ms.bg.watching = false // nothing takes the floor, so the background guard has nothing to hold back
 			return
 		}
 	}
@@ -1424,6 +1444,18 @@ func (ms *ManagedStream) onVADStart(prevState StreamState) {
 	}
 	ms.mu.Unlock()
 
+	if ms.bg.watching && ms.bgGuardDb() > 0 {
+		// Heard as background (background_speech.go): the agent keeps the floor, no barge-in, no status change. It takes
+		// the floor later if it gets loud enough (handleAudio), and is dropped at its end if it does not (onVADEnd).
+		return
+	}
+	ms.takeFloor(prevState)
+}
+
+// takeFloor is what the caller starting to speak does to the stream: it goes to listening, a reply they speak over
+// becomes a tentative barge-in, and the client is told. onVADStart runs it at the onset; for speech the background
+// guard held back, handleAudio or onVADEnd runs it once the speech is loud enough to be the caller's.
+func (ms *ManagedStream) takeFloor(prevState StreamState) {
 	ms.mu.Lock()
 	ms.state = StateListening
 	if ms.clientVAD {
@@ -1881,6 +1913,15 @@ func (ms *ManagedStream) onVADEnd(prevState StreamState) {
 		// barge-in, resume the bot rather than leaving it silent.
 		ms.logger.Info("onVADEnd: utterance too brief, skipping processUtterance",
 			"duration_ms", duration.Milliseconds(), "audioBytes", len(audioData), "minDur_ms", minDur.Milliseconds(), "minLen", minLen)
+		ms.bg.watching = false
+		ms.resolvePendingBargeIn()
+		return
+	}
+
+	// Someone else's speech, far quieter than the caller's (background_speech.go): never transcribed or answered, and
+	// the reply in flight is left alone. Logged there with its numbers. Off: false.
+	if ms.dropBackground(audioData, duration, prevState) {
+		ms.specSTT.invalidate()
 		ms.resolvePendingBargeIn()
 		return
 	}
@@ -2728,6 +2769,9 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		wc := countWords(transcript)
 		ms.userProfile.RecordUtterance(wc, int(duration.Milliseconds()), 0)
 	}
+
+	// Accepted as the caller's: its level is theirs (background_speech.go). Off: nothing is measured.
+	ms.noteCallerLevel(audioData)
 
 	if revisedFrom != nil && ms.session.reviseLastUserTurn(transcript) {
 		ms.emit(TranscriptRevised, RevisedTranscript{Previous: revisedFrom.transcript, Text: transcript})
