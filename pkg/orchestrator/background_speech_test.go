@@ -372,3 +372,134 @@ func TestBackgroundSpeechDoesNotEndTheEndOfTurnWait(t *testing.T) {
 		t.Fatal("the caller's own voice did not end the wait")
 	}
 }
+
+func TestBackgroundValveRules(t *testing.T) {
+	var g backgroundGuard
+	now := time.Now()
+	g.accept(-20, 500) // a turn accepted just now
+	for i, want := range []string{"", "", "dropped_in_a_row"} {
+		if rule, inARow, _ := g.valve(now, time.Time{}, 2, 4*time.Second); rule != want || inARow != i {
+			t.Fatalf("segment %d: rule %q after %d in a row, want %q after %d", i+1, rule, inARow, want, i)
+		}
+	}
+	g.rebaseline(-38)
+	if ref, n := g.reference(); ref != -38 || n != 1 {
+		t.Fatalf("after the valve the reference is %.1f of %d turns, want -38 of 1", ref, n)
+	}
+	if rule, inARow, _ := g.valve(now.Add(time.Second), time.Time{}, 2, 4*time.Second); rule != "" || inARow != 0 {
+		t.Fatalf("the valve did not start a new run: %q after %d", rule, inARow)
+	}
+	g.accept(-37, 500)
+	agentEnd := now.Add(10 * time.Second) // the agent spoke after the last accepted turn
+	if rule, _, waited := g.valve(agentEnd.Add(3*time.Second), agentEnd, 2, 4*time.Second); rule != "" || waited != 3*time.Second {
+		t.Fatalf("3 s after the agent: rule %q, waited %v", rule, waited)
+	}
+	if rule, _, waited := g.valve(agentEnd.Add(5*time.Second), agentEnd, 2, 4*time.Second); rule != "waited" || waited != 5*time.Second {
+		t.Fatalf("5 s after the agent: rule %q, waited %v, want waited after 5 s", rule, waited)
+	}
+}
+
+// bgSegment is one VAD segment of a 440 Hz tone at amp, ms long, after a quiet line: onset, speech, end.
+func bgSegment(stream *ManagedStream, vad *bgScriptVAD, amp float64, ms int) {
+	bgFeed(stream, vad, bgTone(0.0005, 300, 16000), false, "")
+	bgFeed(stream, vad, bgTone(amp, ms, 16000), true, VADSpeechStart)
+	time.Sleep(150 * time.Millisecond) // past onVADEnd's shortest utterance
+	bgFeed(stream, vad, bgTone(0.0005, 20, 16000), false, VADSpeechEnd)
+}
+
+func bgWaitSTT(stt *bgCountingSTT, n int32) bool {
+	deadline := time.Now().Add(2 * time.Second)
+	for stt.calls.Load() < n && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return stt.calls.Load() >= n
+}
+
+// A caller who becomes 18 dB quieter mid-call (speakerphone, the phone on a shoulder) is never left in dead air: with
+// the agent waiting for them, two segments are dropped, the third is answered, and from then on their new level is
+// theirs.
+func TestBackgroundValveHearsACallerWhoGotQuieter(t *testing.T) {
+	stream, vad, stt, ev := bgStream(t, 15)
+	stream.mu.Lock()
+	stream.state = StateIdle // the agent has finished and waits for the caller
+	stream.mu.Unlock()
+	quiet := 0.1 * math.Pow(10, -18.0/20)
+	bgSegment(stream, vad, quiet, 400)
+	bgSegment(stream, vad, quiet, 400)
+	time.Sleep(50 * time.Millisecond)
+	if n := stt.calls.Load(); n != 0 || stream.bg.dropped != 2 {
+		t.Fatalf("first two quieter segments: %d transcribed, %d dropped, want 0 and 2", n, stream.bg.dropped)
+	}
+	bgSegment(stream, vad, quiet, 400)
+	if !bgWaitSTT(stt, 1) {
+		t.Fatalf("the third segment was not answered: the caller is stuck (logs %v)", ev.msgs())
+	}
+	line := ev.line("Background speech: accepted after repeated drops, caller level re-measured")
+	if line == nil {
+		t.Fatalf("no valve line (logs %v)", ev.msgs())
+	}
+	if line["rule"] != "dropped_in_a_row" || line["dropped_in_a_row"] != 2 {
+		t.Fatalf("valve line %v, want rule dropped_in_a_row after 2", line)
+	}
+	for _, k := range []string{"level_dbfs", "reference_dbfs", "below_db", "threshold_db", "active_ms", "duration_ms", "waited_ms"} {
+		if _, ok := line[k]; !ok {
+			t.Errorf("the valve line has no %s: %v", k, line)
+		}
+	}
+	if ref, _ := stream.bg.reference(); math.Abs(ref-bgToneDb(quiet)) > 0.5 {
+		t.Fatalf("reference %.1f dBFS after the valve, want the caller's new level %.1f", ref, bgToneDb(quiet))
+	}
+	// The caller's next turn at the new level passes on its own.
+	time.Sleep(200 * time.Millisecond)
+	stream.mu.Lock()
+	stream.state = StateIdle
+	stream.mu.Unlock()
+	held, dropped := stream.bg.held, stream.bg.dropped
+	bgSegment(stream, vad, quiet, 400)
+	if !bgWaitSTT(stt, 2) {
+		t.Fatal("the caller's next turn at the new level was not answered")
+	}
+	if stream.bg.held != held || stream.bg.dropped != dropped {
+		t.Fatalf("the next turn at the new level was held (%d -> %d) or dropped (%d -> %d)", held, stream.bg.held, dropped, stream.bg.dropped)
+	}
+}
+
+// The same caller after a long wait: with the agent silent longer than the valve's wait, the first quieter segment is
+// answered.
+func TestBackgroundValveAfterTheWait(t *testing.T) {
+	t.Setenv("BACKGROUND_SPEECH_VALVE_WAIT_MS", "300")
+	stream, vad, stt, ev := bgStream(t, 15)
+	stream.mu.Lock()
+	stream.state = StateIdle
+	stream.mu.Unlock()
+	time.Sleep(400 * time.Millisecond)
+	bgSegment(stream, vad, 0.1*math.Pow(10, -18.0/20), 400)
+	if !bgWaitSTT(stt, 1) {
+		t.Fatalf("a quieter caller after the wait was not answered (logs %v)", ev.msgs())
+	}
+	if line := ev.line("Background speech: accepted after repeated drops, caller level re-measured"); line == nil || line["rule"] != "waited" {
+		t.Fatalf("valve line %v, want rule waited", line)
+	}
+}
+
+// Over the agent's speech the valve never acts: a TV keeps being held back and dropped, however often it talks.
+func TestBackgroundValveNeverOverTheAgent(t *testing.T) {
+	t.Setenv("BACKGROUND_SPEECH_VALVE_WAIT_MS", "100")
+	stream, vad, stt, ev := bgStream(t, 15) // the agent speaking
+	for i := 0; i < 4; i++ {
+		bgSegment(stream, vad, 0.01, 400)
+		if bgPending(stream) || bgState(stream) != StateSpeaking {
+			t.Fatalf("segment %d over the agent took the floor (pending %v, state %v)", i+1, bgPending(stream), bgState(stream))
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := stt.calls.Load(); n != 0 || stream.bg.dropped != 4 {
+		t.Fatalf("over the agent: %d transcribed, %d dropped, want 0 and 4", n, stream.bg.dropped)
+	}
+	if ev.line("Background speech: accepted after repeated drops, caller level re-measured") != nil {
+		t.Fatal("the valve acted over the agent's speech")
+	}
+	if ev.has(UserSpeaking) {
+		t.Fatal("background speech over the agent emitted UserSpeaking")
+	}
+}

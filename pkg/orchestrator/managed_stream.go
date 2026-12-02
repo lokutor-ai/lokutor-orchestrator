@@ -1366,8 +1366,9 @@ func (ms *ManagedStream) onVADStart(prevState StreamState) {
 	// allow immediate barge-in — the user didn't actually finish speaking.
 	if prevState != StateSpeaking && prevState != StateProcessing {
 		if !ms.userSpeechEnd.IsZero() && time.Since(ms.userSpeechEnd) < 200*time.Millisecond {
+			// A segment the background guard holds back stays held (background_speech.go): a TV's next sentence often
+			// starts inside this cooldown, and is still judged at its end.
 			ms.logger.Info("VAD start ignored (cooldown)", "since_end_ms", time.Since(ms.userSpeechEnd).Milliseconds())
-			ms.bg.watching = false // nothing takes the floor, so the background guard has nothing to hold back
 			return
 		}
 	}

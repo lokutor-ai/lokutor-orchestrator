@@ -2,7 +2,9 @@ package orchestrator
 
 import (
 	"math"
+	"os"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -18,6 +20,11 @@ import (
 //     the agent, no "listening" status. It is watched while it goes on, and takes the floor the moment it is loud enough
 //   - at its end, a segment still that far under is dropped: never transcribed or answered, the agent carries on as if
 //     nothing had been said, and a line says so with the numbers (never its words)
+//   - the safety valve: a caller who has become quieter for good (speakerphone, the phone on a shoulder) must never be
+//     left in dead air. While the agent is silent, waiting for them, a segment that would be dropped is accepted as the
+//     caller's turn when bgValveDrops (2) segments in a row have already been dropped with the agent silent, or when the
+//     agent has waited more than bgValveWait (4 s) since it last spoke or a turn was accepted. The caller's level is
+//     then re-measured: the reference becomes that segment's level alone. Over the agent's speech nothing changes.
 //
 // The level is measured on the audio the recogniser is sent (16 kHz, after the phone path's 8 -> 16 kHz upsample),
 // skipping digital silence (the phone echo gate zeroes frames before they reach the stream). Level alone cannot tell a
@@ -42,7 +49,28 @@ const (
 	// bgRecheckChunks: a watched segment is measured again every this many speaking chunks (60 ms at 20 ms chunks), so
 	// a caller whose first sound was soft takes the floor at most that much later than they would have.
 	bgRecheckChunks = 3
+	// bgValveDrops: with the agent silent, once this many segments in a row have been dropped the next is accepted.
+	// BACKGROUND_SPEECH_VALVE_DROPS overrides it.
+	bgValveDrops = 2
+	// bgValveWait: with the agent silent this long since it last spoke (or a turn was accepted), the next segment is
+	// accepted. BACKGROUND_SPEECH_VALVE_WAIT_MS overrides it.
+	bgValveWait = 4 * time.Second
 )
+
+// bgValveDropsLimit and bgValveWaitLimit are the valve's settings, from the environment when it sets them.
+func bgValveDropsLimit() int {
+	if v, err := strconv.Atoi(os.Getenv("BACKGROUND_SPEECH_VALVE_DROPS")); err == nil && v >= 0 {
+		return v
+	}
+	return bgValveDrops
+}
+
+func bgValveWaitLimit() time.Duration {
+	if v, err := strconv.Atoi(os.Getenv("BACKGROUND_SPEECH_VALVE_WAIT_MS")); err == nil && v > 0 {
+		return time.Duration(v) * time.Millisecond
+	}
+	return bgValveWait
+}
 
 // speechLevel is pcm's active speech level in dBFS and how many milliseconds of it are active: the energy mean of the
 // 20 ms frames within bgActiveBelowP95Db of the segment's 95th-percentile frame (P.56's idea, without its
@@ -111,6 +139,11 @@ type backgroundGuard struct {
 
 	dropped int // segments dropped in this call
 	held    int // onsets held back in this call
+
+	// The safety valve's: segments dropped in a row with the agent silent, and when a turn was last accepted as the
+	// caller's (under mu: turns are accepted on the utterance's goroutine).
+	silentDrops  int
+	lastAccepted time.Time
 }
 
 // reference is the median of the caller's accepted levels and how many there are.
@@ -129,18 +162,54 @@ func (g *backgroundGuard) reference() (float64, int) {
 	return (s[n/2-1] + s[n/2]) / 2, n
 }
 
-// accept adds an accepted turn's level to the caller's.
+// accept adds an accepted turn's level to the caller's. Any accepted turn ends a run of drops.
 func (g *backgroundGuard) accept(level float64, activeMs int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.silentDrops, g.lastAccepted = 0, time.Now()
 	if activeMs < bgMinActiveMs {
 		return false
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.levels = append(g.levels, level)
 	if len(g.levels) > bgRefTurns {
 		g.levels = g.levels[len(g.levels)-bgRefTurns:]
 	}
 	return true
+}
+
+// valve says whether a segment about to be dropped while the agent is silent is accepted instead: "dropped_in_a_row"
+// when enough segments in a row have been dropped with the agent silent, "waited" when the agent has been waiting longer
+// than the limit since it last spoke or a turn was accepted, "" otherwise (and the drop is counted). waited is that
+// wait, -1 when neither has happened yet.
+func (g *backgroundGuard) valve(now, agentEnd time.Time, drops int, wait time.Duration) (rule string, inARow int, waited time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	since := agentEnd
+	if g.lastAccepted.After(since) {
+		since = g.lastAccepted
+	}
+	waited = -1
+	if !since.IsZero() {
+		waited = now.Sub(since)
+	}
+	inARow = g.silentDrops
+	switch {
+	case g.silentDrops >= drops:
+		rule = "dropped_in_a_row"
+	case waited > wait:
+		rule = "waited"
+	default:
+		g.silentDrops++
+	}
+	return rule, inARow, waited
+}
+
+// rebaseline makes level the caller's whole reference: the valve accepted a segment far under the old one.
+func (g *backgroundGuard) rebaseline(level float64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.levels = []float64{level}
+	g.silentDrops, g.lastAccepted = 0, time.Now()
 }
 
 // judge measures pcm against the caller's level: quiet when it is more than belowDb under it.
@@ -218,9 +287,10 @@ func (ms *ManagedStream) backgroundHold(event *VADEvent, isSpeaking bool, state 
 }
 
 // dropBackground decides, at the VAD's end, whether the segment that just ended is someone else's: still watched,
-// judged, and quiet. A dropped segment is logged with its numbers (never its words) and never reaches the recogniser.
-// A watched segment that is not dropped (too little speech to judge, or it ended loud) takes the floor now, as it
-// would have at its onset. Off: false, and nothing is measured.
+// judged, and quiet. A dropped segment is logged with its numbers (never its words) and never reaches the recogniser,
+// unless the safety valve takes it as the caller's (the agent silent and waiting, after repeated drops or a long wait).
+// A watched segment that is not dropped (too little speech to judge, it ended loud, or the valve took it) takes the
+// floor now, as it would have at its onset. Off: false, and nothing is measured.
 func (ms *ManagedStream) dropBackground(audio []byte, duration time.Duration, prevState StreamState) bool {
 	db := ms.bgGuardDb()
 	if db <= 0 {
@@ -233,23 +303,39 @@ func (ms *ManagedStream) dropBackground(audio []byte, duration time.Duration, pr
 	}
 	v := ms.bg.judge(audio, int(ms.inputSampleRate), db)
 	if v.judged && v.quiet {
-		ms.bg.dropped++
-		if ms.bg.dropped <= bgLogFirst || ms.bg.dropped%bgLogEvery == 0 {
-			ms.mu.Lock()
-			overAgent := ms.state == StateSpeaking || ms.state == StateProcessing ||
-				(ms.playout.gen == ms.payloadGen && ms.playout.end.After(time.Now()))
-			ms.mu.Unlock()
-			ms.logger.Info("Background speech dropped: far quieter than the caller, not answered",
-				"level_dbfs", round1(v.level), "reference_dbfs", round1(v.ref), "below_db", round1(v.below()),
-				"threshold_db", db, "active_ms", v.activeMs, "duration_ms", duration.Milliseconds(),
-				"audio_bytes", len(audio), "reference_turns", v.refTurns, "over_agent", overAgent,
-				"state", prevState, "dropped_total", ms.bg.dropped)
+		now := time.Now()
+		ms.mu.Lock()
+		overAgent := ms.state == StateSpeaking || ms.state == StateProcessing ||
+			(ms.playout.gen == ms.payloadGen && ms.playout.end.After(now))
+		agentEnd := ms.playout.end
+		ms.mu.Unlock()
+		// Waiting for the caller: the safety valve may take this segment as theirs (never over the agent's speech).
+		rule, inARow, waited := "", 0, time.Duration(-1)
+		if !overAgent {
+			rule, inARow, waited = ms.bg.valve(now, agentEnd, bgValveDropsLimit(), bgValveWaitLimit())
 		}
-		return true
+		if rule == "" {
+			ms.bg.dropped++
+			if ms.bg.dropped <= bgLogFirst || ms.bg.dropped%bgLogEvery == 0 {
+				ms.logger.Info("Background speech dropped: far quieter than the caller, not answered",
+					"level_dbfs", round1(v.level), "reference_dbfs", round1(v.ref), "below_db", round1(v.below()),
+					"threshold_db", db, "active_ms", v.activeMs, "duration_ms", duration.Milliseconds(),
+					"audio_bytes", len(audio), "reference_turns", v.refTurns, "over_agent", overAgent,
+					"state", prevState, "dropped_total", ms.bg.dropped)
+			}
+			return true
+		}
+		ms.bg.rebaseline(v.level)
+		ms.logger.Info("Background speech: accepted after repeated drops, caller level re-measured",
+			"level_dbfs", round1(v.level), "reference_dbfs", round1(v.ref), "below_db", round1(v.below()),
+			"threshold_db", db, "active_ms", v.activeMs, "duration_ms", duration.Milliseconds(),
+			"audio_bytes", len(audio), "reference_turns", v.refTurns, "rule", rule,
+			"dropped_in_a_row", inARow, "waited_ms", waited.Milliseconds(), "state", prevState)
+	} else {
+		ms.logger.Info("Background speech: not dropped at its end, taking the floor now",
+			"level_dbfs", round1(v.level), "reference_dbfs", round1(v.ref), "below_db", round1(v.below()),
+			"threshold_db", db, "active_ms", v.activeMs, "judged", v.judged, "duration_ms", duration.Milliseconds())
 	}
-	ms.logger.Info("Background speech: not dropped at its end, taking the floor now",
-		"level_dbfs", round1(v.level), "reference_dbfs", round1(v.ref), "below_db", round1(v.below()),
-		"threshold_db", db, "active_ms", v.activeMs, "judged", v.judged, "duration_ms", duration.Milliseconds())
 	ms.mu.Lock()
 	state := ms.state
 	ms.mu.Unlock()
