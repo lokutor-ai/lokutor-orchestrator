@@ -126,14 +126,21 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 	ms.mu.Unlock()
 
 	if ms.speculator == nil || ms.orch == nil || !ms.orch.config.SpeculativeLLM {
+		ms.noteSpecOutcome("off", false)
 		return false
 	}
+	// What the speculator held when the turn was decided, for spec_outcome (speculation_outcome.go).
+	specState, _, specRuns := ms.speculator.Peek()
+	ms.mu.Lock()
+	startedSinceLastTurn := specRuns > ms.specRunsSeen
+	ms.mu.Unlock()
 	// A knowledge-base agent's guess may answer only from this turn's passage: the one its seed retrieved for these
 	// words (seedKnowledgeRequest). Any other guess was asked with an earlier question's passage.
 	ms.mu.Lock()
 	staleKnowledge := ms.orch.rag != nil && !ms.knowledgeFromSeed
 	ms.mu.Unlock()
 	if staleKnowledge {
+		ms.noteSpecOutcome("stale_knowledge", true)
 		if ms.speculator.State() != SpecIdle {
 			ms.logger.Info("Speculative reply not used: its knowledge-base passage is not this turn's")
 		}
@@ -146,6 +153,7 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 	// its stream as its first round (spec_stream.go), speaking what has arrived at once. Until 2026-10-16 the turn
 	// waited here for the whole reply (234 ms median) and, past 350 ms, asked again from scratch (19% of turns).
 	if round, ok := ms.speculator.TakeStream(transcript); ok {
+		ms.noteSpecOutcome("stream", true)
 		ms.prerender.discard()
 		ms.mu.Lock()
 		ms.specStreamRound = round
@@ -173,7 +181,12 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 	awaitCtx, cancel := context.WithTimeout(ctx, speculativeAwaitBudget())
 	awaitStart := time.Now()
 	response, calls, ok := ms.speculator.AwaitRound(awaitCtx, transcript)
+	timedOut := awaitCtx.Err() == context.DeadlineExceeded
 	cancel()
+	_, guessedOn, _ := ms.speculator.Peek() // before Cancel clears it
+	if !ok {
+		ms.noteSpecOutcome(specMissOutcome(specState, startedSinceLastTurn, timedOut, guessedOn, transcript), true)
+	}
 	// On a hit the turn's tokens are the run's: without this the turn-latency line reported the
 	// previous turn's sink, since runLLMAndTTS (which installs a fresh one) never runs.
 	specTokens := ms.speculator.ResultTokens()
@@ -206,6 +219,7 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 		ms.mu.Lock()
 		ms.specToolRound = &specToolRound{transcript: transcript, text: response, calls: calls, tokens: specTokens}
 		ms.mu.Unlock()
+		ms.noteSpecOutcome("tool_round", true)
 		ms.logger.Info("Speculative tool round used", "run", specRun, "calls", len(calls), "transcript_chars", len(transcript))
 		return false
 	}
@@ -215,6 +229,7 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 		// generated again instead (unspeakableReply).
 		if reason := unspeakableReply(response, ms.session.GetTools()); reason != "" {
 			ms.logger.Warn("Speculative reply discarded: not speech", "reason", reason, "text", ContentForLog(response))
+			ms.noteSpecOutcome("not_speech", true)
 			ok = false
 		}
 	}
@@ -249,6 +264,7 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 	ms.turnTokens = specTokens
 	ms.mu.Unlock()
 	defer rCancel()
+	ms.noteSpecOutcome("used", true)
 	ms.logger.Info("Speculative reply used", "run", specRun, "gen", gen, "transcript_chars", len(transcript))
 
 	// BotThinking is emitted from inside speakText (via speakResponse below), not here — see the

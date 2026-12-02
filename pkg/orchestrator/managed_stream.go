@@ -256,6 +256,13 @@ type ManagedStream struct {
 	// continuation (mergeCarry). It was the unnamed bulk of gate_other_ms under load (2026-09-29).
 	joinWaitMs  int64
 	specAwaitMs int64
+	// specOutcome is why this turn did or did not use a speculative reply ("used", "stream", "tool_round", or a
+	// miss: "not_started", "cancelled", "caller_went_on", "words_differ", "too_late", "failed", "empty_reply",
+	// "not_speech", "director_changed", "stale_knowledge", "off"), logged on the turn latency line as spec_outcome
+	// (speculation_outcome.go). specRunsSeen is the speculator's run count when the last turn decided, so a turn can
+	// tell "no guess was ever started" from "a guess was started and then cancelled".
+	specOutcome  string
+	specRunsSeen int
 	// Checkpoints across the sttEnd -> llmStart span, so a large value points
 	// at a line rather than a region. Measured in ms from sttEndTime.
 	ckShadowMs int64 // through the noise checks and the Turno shadow block
@@ -1160,6 +1167,7 @@ func (ms *ManagedStream) logTurnLatency() {
 	ckShadow, ckGate, ckBarge, ckCache := ms.ckShadowMs, ms.ckGateMs, ms.ckBargeMs, ms.ckCacheMs
 	ckPreLLM, ckLock := ms.ckPreLLMMs, ms.ckLockMs
 	specMissTail := ms.specMissTailMs
+	specOutcome := ms.specOutcome
 	ckEnterSpec := ms.ckEnterSpecMs
 	reaskKind, reaskEarly := ms.reaskKind, ms.reaskEarlyMs
 	turnTokens := ms.turnTokens
@@ -1190,7 +1198,7 @@ func (ms *ManagedStream) logTurnLatency() {
 		ms.logTurnLatencyLine(e2e, hangover, sttQueue, stt, gate, confirmWait, joinWait, specAwait, gateOther,
 			ckShadow, ckGate, ckBarge, ckCache, ckEnterSpec, ckPreLLM, ckLock, specMissTail, llm,
 			turnTokens.AnsweredBy(), turnTokens.Upstream(), promptTok, completionTok, totalTok, turnTokens.Cache(), trimmed, folded,
-			llmToTTS, ttsFirst, discarded, unaccounted, ttfa, sttSpeculative, gen, reaskKind, reaskEarly)
+			llmToTTS, ttsFirst, discarded, unaccounted, ttfa, sttSpeculative, gen, reaskKind, reaskEarly, specOutcome)
 	})
 }
 
@@ -1217,7 +1225,8 @@ func whenTokensSettled(u *TokenUsage, log func()) {
 func (ms *ManagedStream) logTurnLatencyLine(e2e, hangover, sttQueue, stt, gate, confirmWait, joinWait, specAwait, gateOther,
 	ckShadow, ckGate, ckBarge, ckCache, ckEnterSpec, ckPreLLM, ckLock, specMissTail, llm int64,
 	provider, upstream string, promptTok, completionTok, totalTok int, cache TokenCache, trimmed, folded int,
-	llmToTTS, ttsFirst, discarded, unaccounted, ttfa int64, sttSpeculative bool, gen int, reaskKind string, reaskEarly int64) {
+	llmToTTS, ttsFirst, discarded, unaccounted, ttfa int64, sttSpeculative bool, gen int, reaskKind string, reaskEarly int64,
+	specOutcome string) {
 	ms.logger.Info("turn latency",
 		// The turn's generation, as on "Turn tokens after tools": the token counts below are the turn's
 		// running total at first audio, and that line's the total once its tools are done, so a host that
@@ -1261,6 +1270,8 @@ func (ms *ManagedStream) logTurnLatencyLine(e2e, hangover, sttQueue, stt, gate, 
 		// cover. Should read near-zero; if ckPreLLMMs is large while THIS is also large, the stall
 		// is here, not in the gate logic above it.
 		"spec_miss_tail_ms", specMissTail,
+		// Why the speculative reply was or was not this turn's (speculation_outcome.go); "" = the turn never asked.
+		"spec_outcome", specOutcome,
 		"llm_ms", llm,
 		// What the language model actually charged us for this turn. -1 = not reported.
 		"llm_provider", provider,
@@ -1822,6 +1833,7 @@ func (ms *ManagedStream) onVADEnd(prevState StreamState) {
 	ms.ckBargeMs = 0
 	ms.ckCacheMs = 0
 	ms.specMissTailMs = 0
+	ms.specOutcome = ""
 	ms.ckEnterSpecMs = 0
 	// A caller's turn from here on, whatever the bot last said unprompted. The speculative-hit path
 	// never enters runLLMAndTTS, so this is the only reset it gets.
@@ -2804,6 +2816,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 	switch ms.directed(ctx, transcript) {
 	case directedChanged:
 		if ms.speculator != nil {
+			ms.noteSpecOutcome("director_changed", true)
 			ms.speculator.Cancel() // the guess answered from where the call no longer is
 		}
 		ms.runLLMAndTTS(ctx, transcript)

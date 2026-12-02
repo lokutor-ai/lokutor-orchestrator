@@ -704,6 +704,19 @@ func normalizeUtterance(s string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// Peek reports, without changing anything, the executor's state, the transcript its current run is guessing on (""
+// while a run started from audio is still transcribing) and how many runs it has started, so a turn can log why it
+// did or did not use a guess (specOutcome).
+func (se *SpeculativeExecutor) Peek() (state SpeculativeState, transcript string, runs int) {
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	transcript = se.runTranscript
+	if transcript == "" && se.result != nil {
+		transcript = se.result.PartialTranscript
+	}
+	return se.state, transcript, se.runID
+}
+
 // Cancel aborts any in-flight speculative run and clears its result — used
 // when new audio arrives that invalidates whatever guess was in progress
 // (the user kept talking past the pause that triggered it).
