@@ -263,6 +263,9 @@ type ManagedStream struct {
 	// tell "no guess was ever started" from "a guess was started and then cancelled".
 	specOutcome  string
 	specRunsSeen int
+	// shortAsides are words said over the agent that did not interrupt it, waiting for the caller's next turn
+	// (Config.KeepShortBargeIns, short_asides.go).
+	shortAsides []string
 	// Checkpoints across the sttEnd -> llmStart span, so a large value points
 	// at a line rather than a region. Measured in ms from sttEndTime.
 	ckShadowMs int64 // through the noise checks and the Turno shadow block
@@ -2465,7 +2468,9 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		// still runs, and a user who resumes inside the shortened window still
 		// reclaims the turn.
 		// Not when the recogniser decided: its probability is the stronger signal, and shortening its wait to 150 ms
-		// on Turno's low-precision horizon would undo it.
+		// on Turno's low-precision horizon would undo it. In production the recogniser always decides (EOU_THRESHOLD
+		// set) and no live horizon head crosses 0.5 (v6 peaks at 0.48 on real speech), so this assist does not fire
+		// there (re-checked 2026-12-02); it serves hosts whose recogniser gives no end-of-turn probability.
 		horizonAssisted := false
 		if thr := ms.orch.config.TurnoHorizonAssistThreshold; thr > 0 && !eouDecides &&
 			!lexicalComplete && !turnoSaysHold &&
@@ -2669,6 +2674,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 				ms.logger.Info("Barge-in below MinWordsToInterrupt, resuming bot",
 					"transcript", ContentForLog(gateWords), "word_count", countWords(gateWords),
 					"audio_duration_ms", duration.Milliseconds(), "held_turn", carryBase != nil)
+				ms.keepShortAside(ownTranscript)
 				ms.resolvePendingBargeInFor(true)
 				return
 			}
@@ -2794,7 +2800,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 				"previous", ContentForLog(revisedFrom.transcript), "merged", ContentForLog(transcript))
 		}
 		ms.emit(TranscriptFinal, transcript)
-		ms.session.AddMessage("user", transcript)
+		ms.session.AddMessage("user", ms.withShortAsides(transcript))
 	}
 	ms.mu.Lock()
 	ms.lastUtt = &committedUtterance{audio: uttAudio, transcript: transcript, endedAt: uttEndedAt, gen: ms.payloadGen, seq: seq}

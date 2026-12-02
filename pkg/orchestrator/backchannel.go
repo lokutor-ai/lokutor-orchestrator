@@ -745,7 +745,7 @@ func (ms *ManagedStream) emitBackchannelAudio(pcm []byte) bool {
 		c := make([]byte, end-i)
 		copy(c, pcm[i:end])
 		select {
-		case ms.events <- OrchestratorEvent{Type: AudioChunk, Data: c, Generation: gen}:
+		case ms.events <- OrchestratorEvent{Type: AudioChunk, Data: c, Generation: gen, Listener: true}:
 		default:
 			ms.logger.Warn("Backchannel audio dropped: event channel full", "bytes", len(pcm)-i)
 			return true

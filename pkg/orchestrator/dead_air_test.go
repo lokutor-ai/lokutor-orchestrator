@@ -115,3 +115,28 @@ func TestDeadAirGuardTimesFromTheCommitNotAfterTheLookup(t *testing.T) {
 	}
 	<-done
 }
+
+// Listener sounds are marked as such, so a host that holds the agent's audio while the caller speaks (the phone pacer)
+// can tell them from a reply (2026-12-02).
+func TestListenerSoundsAreMarked(t *testing.T) {
+	ms := deadAirStream(t, 40)
+	ms.armDeadAirGuard(4)
+	deadline := time.After(150 * time.Millisecond)
+	n := 0
+	for {
+		select {
+		case e := <-ms.Events():
+			if e.Type == AudioChunk {
+				n++
+				if !e.Listener {
+					t.Fatal("a listener sound's chunk is not marked Listener")
+				}
+			}
+		case <-deadline:
+			if n == 0 {
+				t.Fatal("no sound")
+			}
+			return
+		}
+	}
+}

@@ -168,6 +168,10 @@ type OrchestratorEvent struct {
 	SessionID  string      `json:"session_id"`
 	Data       interface{} `json:"data,omitempty"`
 	Generation int         `json:"generation,omitempty"`
+	// Listener marks an AudioChunk that is a listener's sound (a backchannel while the caller talks, or the dead-air
+	// guard's sound while a reply is late), not part of a reply: a host that holds the agent's audio while the caller
+	// speaks (the phone pacer) can still play it (2026-12-02).
+	Listener bool `json:"listener,omitempty"`
 }
 
 type Voice string
@@ -406,6 +410,12 @@ type Config struct {
 	// EndOfTurnWaitMs is how long a turn the recogniser calls unfinished waits for more speech; zero uses
 	// SilenceConfirmationMs.
 	EndOfTurnWaitMs int
+
+	// KeepShortBargeIns: a word or two the caller says over the agent that is not taken as an interruption (below
+	// MinWordsToInterrupt, the agent carries on) is kept and put before the caller's next turn as what they also said
+	// while the agent spoke, so the next reply knows of the "sí" or "vale" (short_asides.go). Off: such words are
+	// dropped as before.
+	KeepShortBargeIns bool
 
 	// EndOfTurnUseAlt makes EndOfTurnAlt (the recogniser's second head) the probability EndOfTurnThreshold decides on,
 	// instead of EndOfTurn.
