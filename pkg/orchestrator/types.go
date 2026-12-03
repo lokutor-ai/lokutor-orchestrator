@@ -417,6 +417,11 @@ type Config struct {
 	// dropped as before.
 	KeepShortBargeIns bool
 
+	// SpeakingRulesV2 gives the call's system prompt the second "# How you speak" (speaking_v2.go): short sentences
+	// joined the way people join them out loud, a comma only where a person would breathe, a question only when an
+	// answer is needed, the everyday word over the written one. Off: the section as before, byte for byte.
+	SpeakingRulesV2 bool
+
 	// EndOfTurnUseAlt makes EndOfTurnAlt (the recogniser's second head) the probability EndOfTurnThreshold decides on,
 	// instead of EndOfTurn.
 	EndOfTurnUseAlt bool
@@ -791,6 +796,9 @@ type ConversationSession struct {
 	// word you produce must be in English", "answer it in English". Faced with 8-to-1 the model
 	// drifted to English mid-call, on Spanish calls, which is exactly what callers reported.
 	basePrompt string
+	// speakingV2 is Config.SpeakingRulesV2 when the session was made (NewSessionWithDefaults): which "# How you speak"
+	// every rendering of this session's system prompt uses.
+	speakingV2 bool
 	// stepPrompt is the step message's content (SetStepPrompt), "" for none.
 	stepPrompt string
 }
@@ -926,7 +934,7 @@ func (s *ConversationSession) StepPrompt() string {
 // SetStepPrompt step: what a turn director's decision would make the next request be (TurnPreview).
 func (s *ConversationSession) asAfter(history []Message, system, step string) []Message {
 	s.mu.RLock()
-	rendered := composeSystemPrompt(system, s.CurrentLanguage, s.UserMemory, s.CallerRecord)
+	rendered := composeSystemPromptRules(system, s.CurrentLanguage, s.UserMemory, s.CallerRecord, s.speakingV2)
 	was := s.stepPrompt
 	s.mu.RUnlock()
 	out := append([]Message(nil), history...)

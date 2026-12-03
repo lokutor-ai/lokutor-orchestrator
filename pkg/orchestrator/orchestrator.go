@@ -431,6 +431,7 @@ func (o *Orchestrator) NewSessionWithDefaults(userID string) *ConversationSessio
 	}
 	session.CurrentVoice = o.config.VoiceStyle
 	session.CurrentLanguage = o.config.Language
+	session.speakingV2 = o.config.SpeakingRulesV2
 	return session
 }
 
@@ -557,10 +558,10 @@ the language that text mentions.`
 func (o *Orchestrator) SetSystemPrompt(session *ConversationSession, prompt string) {
 	session.mu.Lock()
 	session.basePrompt = prompt
-	lang, mem, rec := session.CurrentLanguage, session.UserMemory, session.CallerRecord
+	lang, mem, rec, v2 := session.CurrentLanguage, session.UserMemory, session.CallerRecord, session.speakingV2
 	session.mu.Unlock()
 
-	session.setSystemMessage(composeSystemPrompt(prompt, lang, mem, rec))
+	session.setSystemMessage(composeSystemPromptRules(prompt, lang, mem, rec, v2))
 }
 
 // SetCallerRecord gives the agent what the customer's CRM knows about the caller. The lookup runs
@@ -570,22 +571,34 @@ func (o *Orchestrator) SetSystemPrompt(session *ConversationSession, prompt stri
 func (o *Orchestrator) SetCallerRecord(session *ConversationSession, record string) {
 	session.mu.Lock()
 	session.CallerRecord = strings.TrimSpace(record)
-	base, lang, mem, rec := session.basePrompt, session.CurrentLanguage, session.UserMemory, session.CallerRecord
+	base, lang, mem, rec, v2 := session.basePrompt, session.CurrentLanguage, session.UserMemory, session.CallerRecord, session.speakingV2
 	session.mu.Unlock()
 	if base == "" {
 		return
 	}
-	session.setSystemMessage(composeSystemPrompt(base, lang, mem, rec))
+	session.setSystemMessage(composeSystemPromptRules(base, lang, mem, rec, v2))
 }
 
 // composeSystemPrompt renders the full system message. It is the single place the language section
 // is produced, so SetSystemPrompt and SetLanguage cannot disagree about what language the call is
 // in — see ConversationSession.basePrompt for what happened when they could.
 func composeSystemPrompt(basePrompt string, lang Language, mem, callerRecord string) string {
+	return composeSystemPromptRules(basePrompt, lang, mem, callerRecord, false)
+}
+
+// composeSystemPromptRules is composeSystemPrompt with the choice of "# How you speak": v2 is the second section
+// (Config.SpeakingRulesV2, speaking_v2.go); false renders exactly what composeSystemPrompt always did.
+func composeSystemPromptRules(basePrompt string, lang Language, mem, callerRecord string, v2 bool) string {
 	var full string
-	if languageIsPinned(lang) {
+	switch {
+	case languageIsPinned(lang) && v2:
+		name := languageCodeToName(lang)
+		full = renderSystemPrompt(basePrompt, name, speakingSectionV2(name), pinnedLanguageSection(name))
+	case languageIsPinned(lang):
 		full = buildSystemPrompt(basePrompt, languageCodeToName(lang))
-	} else {
+	case v2:
+		full = renderSystemPrompt(basePrompt, "the caller's own language", speakingSectionV2(""), autoLanguageSection)
+	default:
 		full = buildSystemPromptAutoLanguage(basePrompt)
 	}
 	if mem != "" {
@@ -618,7 +631,7 @@ func (o *Orchestrator) SetLanguage(session *ConversationSession, lang Language) 
 	for i, msg := range session.Context {
 		if msg.Role == "system" {
 			if session.basePrompt != "" {
-				session.Context[i].Content = composeSystemPrompt(session.basePrompt, lang, session.UserMemory, session.CallerRecord)
+				session.Context[i].Content = composeSystemPromptRules(session.basePrompt, lang, session.UserMemory, session.CallerRecord, session.speakingV2)
 				log.Printf("[orchestrator] language set to %q — system prompt rebuilt", string(lang))
 			} else {
 				// No base prompt recorded — this system message was not built by
