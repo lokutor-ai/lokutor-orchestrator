@@ -33,7 +33,9 @@ func (t *toneTTS) StreamSynthesizeVisemes(ctx context.Context, text string, voic
 	call := atomic.AddInt32(&t.calls, 1)
 	base := 180.0
 	if t.vary {
-		base += 4 * float64(call%10)
+		// Never the same pitch twice: with call%10, request N and N+10 were the same recording, and which request
+		// made a clip depends on the order the bank's concurrent requests run in.
+		base += 0.5 * float64(call)
 	}
 	n := atomic.AddInt32(&t.inflight, 1)
 	defer atomic.AddInt32(&t.inflight, -1)
