@@ -52,7 +52,7 @@ func quickChunkRMS(chunk []byte) float64 {
 // track raw energy and fire the fast speculative trigger on a short
 // in-utterance pause.
 func (ms *ManagedStream) updatePauseSpeculationTrigger(chunk []byte) {
-	if ms.speculator == nil || ms.orch == nil || !ms.orch.config.SpeculativeLLM {
+	if ms.speculator == nil || ms.orch == nil || !ms.orch.conf().SpeculativeLLM {
 		return
 	}
 	// Off while the hangover seed is on: see the continuous trigger in managed_stream.go.
@@ -60,7 +60,7 @@ func (ms *ManagedStream) updatePauseSpeculationTrigger(chunk []byte) {
 		return
 	}
 
-	threshold := ms.orch.config.BargeInVADThreshold
+	threshold := ms.orch.conf().BargeInVADThreshold
 	if threshold <= 0 {
 		threshold = 0.01
 	}
@@ -125,7 +125,7 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 	}
 	ms.mu.Unlock()
 
-	if ms.speculator == nil || ms.orch == nil || !ms.orch.config.SpeculativeLLM {
+	if ms.speculator == nil || ms.orch == nil || !ms.orch.conf().SpeculativeLLM {
 		ms.noteSpecOutcome("off", false)
 		return false
 	}

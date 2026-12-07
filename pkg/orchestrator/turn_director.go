@@ -113,7 +113,7 @@ func (ms *ManagedStream) askCandidates(words string, history, tail []Message) {
 	ms.dropCandidates()
 	d := ms.orch.turnDirector()
 	tc, ok := d.(TurnCandidates)
-	if !ok || ms.speculator == nil || !ms.orch.config.SpeculativeLLM {
+	if !ok || ms.speculator == nil || !ms.orch.conf().SpeculativeLLM {
 		return
 	}
 	var started []*stepCandidate
@@ -189,7 +189,7 @@ func (ms *ManagedStream) directTurn(d TurnDirector, words string) *directorRun {
 // takes the candidate asked as that move would leave the call when there is one, else asks again now.
 func (ms *ManagedStream) reaskEarly(d TurnDirector, r *directorRun) {
 	p, ok := d.(TurnPreviewer)
-	if !ok || r.decision == nil || ms.speculator == nil || ms.orch == nil || !ms.orch.config.SpeculativeLLM {
+	if !ok || r.decision == nil || ms.speculator == nil || ms.orch == nil || !ms.orch.conf().SpeculativeLLM {
 		return
 	}
 	ms.mu.Lock()

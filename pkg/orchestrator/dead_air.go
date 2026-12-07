@@ -25,12 +25,12 @@ const deadAirAfterBackchannel = 1500 * time.Millisecond
 
 // armDeadAirGuard starts the guard for utterance seq, committed now.
 func (ms *ManagedStream) armDeadAirGuard(seq int) {
-	if ms.orch == nil || ms.orch.config.DeadAirGuardMs <= 0 || ms.clientVAD {
+	if ms.orch == nil || ms.orch.conf().DeadAirGuardMs <= 0 || ms.clientVAD {
 		return
 	}
 	ms.ensureBackchannelBank()
 	committed := time.Now()
-	after := time.Duration(ms.orch.config.DeadAirGuardMs) * time.Millisecond
+	after := time.Duration(ms.orch.conf().DeadAirGuardMs) * time.Millisecond
 	time.AfterFunc(after, func() { ms.deadAirGuardFire(seq, committed) })
 }
 

@@ -19,7 +19,7 @@ const maxShortAsides = 3
 // keepShortAside keeps words that were said over the agent and did not interrupt it.
 func (ms *ManagedStream) keepShortAside(words string) {
 	words = strings.TrimSpace(words)
-	if words == "" || ms.orch == nil || !ms.orch.config.KeepShortBargeIns {
+	if words == "" || ms.orch == nil || !ms.orch.conf().KeepShortBargeIns {
 		return
 	}
 	ms.mu.Lock()

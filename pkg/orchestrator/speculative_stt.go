@@ -160,7 +160,7 @@ func specSTTMaxTailMs() int {
 // disables just the chaining without disabling either half, which is the knob
 // to reach for if a wrong guess ever turns out to cost more than it saves.
 func (ms *ManagedStream) specLLMFromTranscriptEnabled() bool {
-	if ms.speculator == nil || ms.orch == nil || !ms.orch.config.SpeculativeLLM {
+	if ms.speculator == nil || ms.orch == nil || !ms.orch.conf().SpeculativeLLM {
 		return false
 	}
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("SPECULATIVE_STT_CHAIN_LLM")))

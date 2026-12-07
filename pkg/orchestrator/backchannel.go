@@ -192,7 +192,7 @@ type backchannelState struct {
 }
 
 func (ms *ManagedStream) backchannelsOn() bool {
-	return ms.orch != nil && ms.orch.config.Backchannels && !ms.clientVAD
+	return ms.orch != nil && ms.orch.conf().Backchannels && !ms.clientVAD
 }
 
 // backchannelBankKey is the voice and language the reply is synthesised in.
@@ -200,8 +200,8 @@ func (ms *ManagedStream) backchannelVoiceLang() (Voice, Language) {
 	voice := VoiceF1
 	if ms.session != nil && ms.session.GetCurrentVoice() != "" {
 		voice = ms.session.GetCurrentVoice()
-	} else if ms.orch != nil && ms.orch.config.VoiceStyle != "" {
-		voice = ms.orch.config.VoiceStyle
+	} else if ms.orch != nil && ms.orch.conf().VoiceStyle != "" {
+		voice = ms.orch.conf().VoiceStyle
 	}
 	var lang Language
 	if ms.session != nil {
@@ -438,7 +438,7 @@ func (ms *ManagedStream) backchannelAfterVAD(chunk []byte, isSpeaking bool, now 
 	// The bank is asked for from the call's first audio (built on the synthesis pool if no one has it yet), so it
 	// is usually there before the caller's first long turn; until it lands nothing plays.
 	ms.ensureBackchannelBank()
-	inHolds := ms.orch.config.BackchannelInHolds
+	inHolds := ms.orch.conf().BackchannelInHolds
 	ms.mu.Lock()
 	playing := ms.playout.end.After(now) // the agent's audio is playing to the caller
 	pending := ms.pendingBargeIn
@@ -581,7 +581,7 @@ func (ms *ManagedStream) backchannelAfterVAD(chunk []byte, isSpeaking bool, now 
 // the process cache, so the next time that sound plays it is another recording. One at a time per call; a take that
 // fails its checks, or a voice or language that changed meanwhile, leaves the bank as it was.
 func (ms *ManagedStream) refreshBackchannelSound(bank *BackchannelBank, cat string, idx int) {
-	if ms.orch == nil || !ms.orch.config.BackchannelRefresh || bank == nil {
+	if ms.orch == nil || !ms.orch.conf().BackchannelRefresh || bank == nil {
 		return
 	}
 	gen, ok := ms.orch.tts.(VisemeTTSProvider)

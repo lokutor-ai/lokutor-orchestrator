@@ -39,7 +39,7 @@ func (l *capLogger) outcomes() (out []map[string]interface{}) {
 
 func newEOUStream() (*ManagedStream, *capLogger) {
 	lg := &capLogger{}
-	return &ManagedStream{logger: lg, orch: &Orchestrator{config: Config{}}}, lg
+	return &ManagedStream{logger: lg, orch: orchWith(Config{})}, lg
 }
 
 func TestEOUOutcomeResumedWithinTheWindow(t *testing.T) {
@@ -65,17 +65,24 @@ func TestEOUOutcomeClosesEveryDecisionOnce(t *testing.T) {
 	ms, lg := newEOUStream()
 	ms.logEOUDecision(1, TranscriptionResult{}, "a", "answer_now", 0, true, [4]float32{}, 0, 0)
 	ms.logEOUDecision(2, TranscriptionResult{}, "b", "answer_now", 0, true, [4]float32{}, 0, 0) // 1 closed: nothing followed it
-	ms.flushEOUOutcome()                                                    // 2 closed at the end of the session
-	ms.flushEOUOutcome()                                                    // no double line
+	ms.flushEOUOutcome()                                                                        // 2 closed at the end of the session
+	ms.flushEOUOutcome()                                                                        // no double line
 	o := lg.outcomes()
 	if len(o) != 2 || o[0]["turn_seq"] != 1 || o[1]["turn_seq"] != 2 || o[0]["resumed"] != false || o[1]["resumed"] != false {
 		t.Fatalf("outcomes = %v", o)
 	}
 }
 
+// setConfig changes the stream's config the way a session does, through UpdateConfig (never in place).
+func setConfig(o *Orchestrator, change func(*Config)) {
+	c := o.GetConfig()
+	change(&c)
+	o.UpdateConfig(c)
+}
+
 func TestAdaptivePatienceGrowsPerResumeAndIsCapped(t *testing.T) {
 	ms, _ := newEOUStream()
-	ms.orch.config.EndOfTurnAdaptStepMs, ms.orch.config.EndOfTurnAdaptMaxMs = 400, 1000
+	setConfig(ms.orch, func(c *Config) { c.EndOfTurnAdaptStepMs, c.EndOfTurnAdaptMaxMs = 400, 1000 })
 	if ms.eouAdaptMs() != 0 {
 		t.Fatal("a caller who has not resumed earns nothing")
 	}
@@ -86,7 +93,7 @@ func TestAdaptivePatienceGrowsPerResumeAndIsCapped(t *testing.T) {
 	if got := ms.eouAdaptMs(); got != 1000 {
 		t.Fatalf("3 resumes of 400 ms capped at 1000, got %d", got)
 	}
-	ms.orch.config.EndOfTurnAdaptStepMs = 0
+	setConfig(ms.orch, func(c *Config) { c.EndOfTurnAdaptStepMs = 0 })
 	if ms.eouAdaptMs() != 0 {
 		t.Fatal("step 0 is off")
 	}
@@ -94,7 +101,7 @@ func TestAdaptivePatienceGrowsPerResumeAndIsCapped(t *testing.T) {
 
 func TestAdaptivePatienceDecaysAfterThreeCalmDecisions(t *testing.T) {
 	ms, _ := newEOUStream()
-	ms.orch.config.EndOfTurnAdaptStepMs, ms.orch.config.EndOfTurnAdaptMaxMs = 400, 1600
+	setConfig(ms.orch, func(c *Config) { c.EndOfTurnAdaptStepMs, c.EndOfTurnAdaptMaxMs = 400, 1600 })
 	ms.logEOUDecision(1, TranscriptionResult{}, "a b c", "waited", 700, true, [4]float32{}, 0, 0)
 	ms.resolveEOUOutcome(time.Now().Add(200 * time.Millisecond)) // one resume: 400 ms earned
 	if ms.eouAdaptMs() != 400 {
@@ -154,7 +161,7 @@ func TestSegmentProbeMeasuresLeadingAndTrailingSilence(t *testing.T) {
 func TestEOUTextGoesToTheSinkNotTheLog(t *testing.T) {
 	ms, lg := newEOUStream()
 	var got []EOUText
-	ms.orch.config.EOUTextSink = func(e EOUText) { got = append(got, e) }
+	setConfig(ms.orch, func(c *Config) { c.EOUTextSink = func(e EOUText) { got = append(got, e) } })
 	ms.lastReply = replyRecord{gen: 1, text: "How can I help?"}
 	ms.logEOUDecision(4, TranscriptionResult{}, "I would like to book", "waited", 700, true, [4]float32{}, 0, 0)
 	if len(got) != 1 || got[0].TurnSeq != 4 || got[0].Text != "I would like to book" || got[0].PrevAgent != "How can I help?" {

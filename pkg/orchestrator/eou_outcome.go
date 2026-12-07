@@ -32,7 +32,7 @@ type eouTracker struct {
 // eouAdaptMs is the extra wait this caller has earned in this call: EndOfTurnAdaptStepMs per time they resumed, capped. No words involved: only what the caller
 // has shown about how they speak.
 func (ms *ManagedStream) eouAdaptMs() int {
-	step := ms.orch.config.EndOfTurnAdaptStepMs
+	step := ms.orch.conf().EndOfTurnAdaptStepMs
 	if step <= 0 {
 		return 0
 	}
@@ -40,7 +40,7 @@ func (ms *ManagedStream) eouAdaptMs() int {
 	n := ms.eou.events
 	ms.eou.mu.Unlock()
 	a := step * n
-	if max := ms.orch.config.EndOfTurnAdaptMaxMs; max > 0 && a > max {
+	if max := ms.orch.conf().EndOfTurnAdaptMaxMs; max > 0 && a > max {
 		a = max
 	}
 	return a
@@ -61,7 +61,7 @@ func (ms *ManagedStream) logEOUDecision(seq int, result TranscriptionResult, tra
 	if turnoFrames > 0 {
 		tc, ti, tb, tw = turno[0], turno[1], turno[2], turno[3]
 	}
-	if sink := ms.orch.config.EOUTextSink; sink != nil {
+	if sink := ms.orch.conf().EOUTextSink; sink != nil {
 		ms.mu.Lock()
 		prevAgent := ms.lastReply.text
 		ms.mu.Unlock()
@@ -77,7 +77,7 @@ func (ms *ManagedStream) logEOUDecision(seq int, result TranscriptionResult, tra
 		"eou", eouOrNil(result), "eou_alt", eouAltOrNil(result), "eou_text", eouTextOrNil(result),
 		"words", countWords(transcript), "chars", len(transcript),
 		"rule", rule, "wait_ms", waitMs, "adapt_ms", adaptMs, "lexical_complete", lexicalComplete,
-		"threshold", ms.orch.config.EndOfTurnThreshold, "uses_alt", ms.orch.config.EndOfTurnUseAlt)
+		"threshold", ms.orch.conf().EndOfTurnThreshold, "uses_alt", ms.orch.conf().EndOfTurnUseAlt)
 }
 
 // resolveEOUOutcome is called when a new utterance of the caller starts being processed: if it began within

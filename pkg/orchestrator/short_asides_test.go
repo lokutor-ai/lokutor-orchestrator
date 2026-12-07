@@ -3,12 +3,12 @@ package orchestrator
 import "testing"
 
 func TestShortAsidesReachTheNextTurnOnlyWhenOn(t *testing.T) {
-	off := &ManagedStream{orch: &Orchestrator{config: Config{}}, logger: &NoOpLogger{}}
+	off := &ManagedStream{orch: orchWith(Config{}), logger: &NoOpLogger{}}
 	off.keepShortAside("sí")
 	if got := off.withShortAsides("Vale, ¿y cuánto cuesta?"); got != "Vale, ¿y cuánto cuesta?" {
 		t.Fatalf("off: %q", got)
 	}
-	on := &ManagedStream{orch: &Orchestrator{config: Config{KeepShortBargeIns: true}}, logger: &NoOpLogger{}}
+	on := &ManagedStream{orch: orchWith(Config{KeepShortBargeIns: true}), logger: &NoOpLogger{}}
 	for _, w := range []string{"ajá", " ", "sí", "vale", "claro"} {
 		on.keepShortAside(w)
 	}

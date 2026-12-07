@@ -162,7 +162,7 @@ func echoThresholdFor(n int) float64 {
 // agent's speech to 16 kHz and kept 12 s of it, plus a mirror of the speaker advanced on every microphone frame,
 // for nobody (2026-11-23). Caller holds ms.mu (playsThroughBargeIn).
 func (ms *ManagedStream) echoReferenceNeededLocked() bool {
-	if ms.orch == nil || !ms.orch.config.DisableEchoVeto {
+	if ms.orch == nil || !ms.orch.conf().DisableEchoVeto {
 		return true
 	}
 	return ms.playsThroughBargeIn

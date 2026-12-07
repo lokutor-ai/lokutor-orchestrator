@@ -233,7 +233,7 @@ func (ms *ManagedStream) bgGuardDb() float64 {
 	if ms.orch == nil || ms.clientVAD {
 		return 0
 	}
-	return ms.orch.config.BackgroundSpeechDb
+	return ms.orch.conf().BackgroundSpeechDb
 }
 
 // backgroundHold runs on every chunk handleAudio gets, before anything reacts to the caller speaking, and reports

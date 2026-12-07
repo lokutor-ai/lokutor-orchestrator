@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,9 +20,13 @@ type Orchestrator struct {
 	tts    TTSProvider
 	vad    VADProvider
 	rag    RAGProvider
-	config Config
 	logger Logger
 	mu     sync.RWMutex
+
+	// cfg is the current Config, never changed in place: UpdateConfig and the setters store a new copy (under mu), and
+	// every reader loads one (conf). A call's goroutines read it while the session changes it mid-call (a client's own
+	// model turns listener sounds off), so a plain field was a data race.
+	cfg atomic.Pointer[Config]
 
 	toolHandlers map[string]ToolHandler
 	// finalTools end the agent's turn when called with words (SetFinalTools).
@@ -61,16 +66,28 @@ func newOrchestrator(stt STTProvider, llm LLMProvider, tts TTSProvider, vad VADP
 	if logger == nil {
 		logger = &NoOpLogger{}
 	}
-	return &Orchestrator{
+	o := &Orchestrator{
 		stt:          stt,
 		llm:          llm,
 		tts:          tts,
 		vad:          vad,
-		config:       config,
 		logger:       logger,
 		toolHandlers: make(map[string]ToolHandler),
 	}
+	o.cfg.Store(&config)
+	return o
 }
+
+// conf is the current Config, to read only: a change goes through UpdateConfig, which stores a new copy. An
+// Orchestrator not made by New* has none and reads the zero Config, as the plain field it replaced did.
+func (o *Orchestrator) conf() *Config {
+	if c := o.cfg.Load(); c != nil {
+		return c
+	}
+	return &zeroConfig
+}
+
+var zeroConfig Config
 
 // GetLLMProvider is the provider of the next request. It can change during a call (SetLLMProvider: a
 // conversation flow moving to a step with its own model), so every request reads it here.
@@ -367,14 +384,22 @@ func (o *Orchestrator) SetTTSCFGText(cfgText float64) {
 // path does) can apply it here instead. Must be called before the stream is
 // created — the opening fires as soon as the transport is ready.
 func (o *Orchestrator) SetOpeningMessage(msg string) {
-	o.config.OpeningMessage = msg
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	c := *o.conf()
+	c.OpeningMessage = msg
+	o.cfg.Store(&c)
 }
 
 // SetRecordingNotice sets the consent disclosure spoken verbatim at the very
 // start of a recorded call. Set it only when the call is actually being
 // recorded: announcing a recording that is not happening is its own problem.
 func (o *Orchestrator) SetRecordingNotice(notice string) {
-	o.config.RecordingNotice = notice
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	c := *o.conf()
+	c.RecordingNotice = notice
+	o.cfg.Store(&c)
 }
 
 func (o *Orchestrator) GenerateSilent(ctx context.Context, text string, voice Voice, lang Language) ([]byte, error) {
@@ -398,13 +423,11 @@ func (o *Orchestrator) GenerateSilent(ctx context.Context, text string, voice Vo
 func (o *Orchestrator) UpdateConfig(cfg Config) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.config = cfg
+	o.cfg.Store(&cfg)
 }
 
 func (o *Orchestrator) GetConfig() Config {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	return o.config
+	return *o.conf()
 }
 
 func (o *Orchestrator) GetProviders() map[string]string {
@@ -418,20 +441,20 @@ func (o *Orchestrator) GetProviders() map[string]string {
 func (o *Orchestrator) NewSessionWithDefaults(userID string) *ConversationSession {
 	session := NewConversationSession(userID)
 	session.SetHistorySummarizer(o.summarizeHistory, o.logger)
-	session.MaxMessages = o.config.MaxContextMessages
+	session.MaxMessages = o.conf().MaxContextMessages
 	// Negative disables the cap; zero means "unset", so fall back to the default rather than
 	// silently turning the budget off for every caller that builds a Config literal.
 	switch {
-	case o.config.MaxContextTokens < 0:
+	case o.conf().MaxContextTokens < 0:
 		session.MaxContextTokens = 0
-	case o.config.MaxContextTokens > 0:
-		session.MaxContextTokens = o.config.MaxContextTokens
+	case o.conf().MaxContextTokens > 0:
+		session.MaxContextTokens = o.conf().MaxContextTokens
 	default:
 		session.MaxContextTokens = DefaultMaxContextTokens
 	}
-	session.CurrentVoice = o.config.VoiceStyle
-	session.CurrentLanguage = o.config.Language
-	session.speakingV2 = o.config.SpeakingRulesV2
+	session.CurrentVoice = o.conf().VoiceStyle
+	session.CurrentLanguage = o.conf().Language
+	session.speakingV2 = o.conf().SpeakingRulesV2
 	return session
 }
 

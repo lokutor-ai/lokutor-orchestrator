@@ -25,7 +25,7 @@ func (noopSpeakLogger) Error(string, ...interface{}) {}
 // registered as a barge-in and playback simply began on top of them.
 func TestSpeakTextDiscardsResponseWhenCallerResumed(t *testing.T) {
 	ms := &ManagedStream{
-		orch:   &Orchestrator{config: Config{}},
+		orch:   orchWith(Config{}),
 		logger: noopSpeakLogger{},
 		state:  StateProcessing,
 	}
@@ -48,7 +48,7 @@ func TestSpeakTextDiscardsResponseWhenCallerResumed(t *testing.T) {
 // path still has to reach playback.
 func TestSpeakTextProceedsWhenCallerSilent(t *testing.T) {
 	ms := &ManagedStream{
-		orch:   &Orchestrator{config: Config{}},
+		orch:   orchWith(Config{}),
 		logger: noopSpeakLogger{},
 		state:  StateProcessing,
 	}
@@ -77,7 +77,7 @@ func TestSpeakTextProceedsWhenCallerSilent(t *testing.T) {
 // restarting itself mid-sentence).
 func TestSpeakTextDoesNotEmitBotThinkingWhenDiscarded(t *testing.T) {
 	ms := &ManagedStream{
-		orch:   &Orchestrator{config: Config{}},
+		orch:   orchWith(Config{}),
 		logger: noopSpeakLogger{},
 		state:  StateProcessing,
 		events: make(chan OrchestratorEvent, 8),

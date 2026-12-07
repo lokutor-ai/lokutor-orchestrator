@@ -112,8 +112,8 @@ func (ms *ManagedStream) llmMessages(transcript string) []Message {
 	}
 	if transcript == silenceTimeoutTrigger && !callerAwaitingReply(msgs) {
 		timeout := 10 * time.Second
-		if ms.orch != nil && ms.orch.config.SilenceTimeout > 0 {
-			timeout = ms.orch.config.SilenceTimeout
+		if ms.orch != nil && ms.orch.conf().SilenceTimeout > 0 {
+			timeout = ms.orch.conf().SilenceTimeout
 		}
 		msgs = append(msgs, Message{Role: "user", Content: silenceCheckInInstruction(timeout)})
 	}

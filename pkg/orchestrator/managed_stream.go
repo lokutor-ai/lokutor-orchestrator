@@ -672,7 +672,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 	go ms.audioProcessor()
 	go ms.monitorInactivity()
 
-	if o != nil && o.config.FirstSpeaker == FirstSpeakerBot {
+	if o != nil && o.conf().FirstSpeaker == FirstSpeakerBot {
 		// Signal-driven wait: fire as soon as the transport can deliver audio.
 		go func() {
 			if ms.waitTransportReady(3*time.Second) != nil || ms.ctx.Err() != nil {
@@ -694,7 +694,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 				defer ms.mu.Unlock()
 				return ms.realUtteranceStarted
 			}
-			if wait := o.config.OpeningWait; wait > 0 && strings.TrimSpace(o.config.RecordingNotice) == "" {
+			if wait := o.conf().OpeningWait; wait > 0 && strings.TrimSpace(o.conf().RecordingNotice) == "" {
 				// The person who picked up speaks first (opening_wait.go): their words are the first turn, and the opening is
 				// only said when they say nothing.
 				if ms.waitForFirstWords(wait) {
@@ -709,7 +709,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 			// A configured opening is spoken verbatim, with no LLM call: the
 			// caller hears exactly what was set, and the call starts a full
 			// LLM round-trip sooner.
-			msg, instr := resolveOpening(o.config)
+			msg, instr := resolveOpening(*o.conf())
 			if msg != "" {
 				if realTurn() {
 					return
@@ -727,7 +727,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 			// on its own before the model takes its first turn. It still has to
 			// come first: the disclosure is only worth anything if it precedes
 			// the conversation it is disclosing.
-			if notice := strings.TrimSpace(o.config.RecordingNotice); notice != "" {
+			if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" {
 				if realTurn() {
 					return
 				}
@@ -982,7 +982,7 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 		// The audio-triggered guesses (this one and the pause trigger) only run when the hangover seed
 		// is off: they transcribe a fragment mid-sentence, rarely match the confirmed words (5-10% of
 		// turns used one), and held the executor so the seed was refused (2026-10-01 audit).
-		if !bgHeld && ms.speculator != nil && ms.orch.config.SpeculativeLLM && !ms.hangoverSeedActive() {
+		if !bgHeld && ms.speculator != nil && ms.orch.conf().SpeculativeLLM && !ms.hangoverSeedActive() {
 			speechDuration := time.Since(ms.userSpeakingSince)
 			if ms.speculator.ShouldSpeculate(speechDuration, ms.lastSpecAt) {
 				ms.startSpeculation()
@@ -1046,7 +1046,7 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 // clip the very next utterance. Every downstream guard still runs, so the
 // worst case is answering a shade early, not talking over someone.
 func (ms *ManagedStream) maybeArmTurnoEarlyEnd() {
-	thr := ms.orch.config.TurnoEarlyEndThreshold
+	thr := ms.orch.conf().TurnoEarlyEndThreshold
 	if thr <= 0 || ms.turnoTurn == nil || ms.turnoTurnStateFrames == 0 {
 		return
 	}
@@ -1059,7 +1059,7 @@ func (ms *ManagedStream) maybeArmTurnoEarlyEnd() {
 		return
 	}
 
-	earlyMs := ms.orch.config.TurnoEarlyEndMs
+	earlyMs := ms.orch.conf().TurnoEarlyEndMs
 	if earlyMs <= 0 {
 		earlyMs = 200
 	}
@@ -1896,7 +1896,7 @@ func (ms *ManagedStream) onVADEnd(prevState StreamState) {
 	}
 
 	// Adaptive pacing: adjust silence limit based on speaking rate
-	if ms.orch.config.AdaptivePacing && len(speechAudio) > 0 {
+	if ms.orch.conf().AdaptivePacing && len(speechAudio) > 0 {
 		words := countWords(string(audioData))
 		if words > 1 {
 			ms.speakingRateWindow = append(ms.speakingRateWindow, float64(words)/duration.Seconds())
@@ -2324,16 +2324,16 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 
 	// The recogniser's end-of-turn probability, when it gives one: logged beside the lexical verdict on every turn
 	// (the same ground truth below scores both), and the decision when EndOfTurnThreshold is set.
-	eouThr := ms.orch.config.EndOfTurnThreshold
+	eouThr := ms.orch.conf().EndOfTurnThreshold
 	eouVal, eouHas := result.EndOfTurn, result.HasEndOfTurn
-	if ms.orch.config.EndOfTurnUseAlt {
+	if ms.orch.conf().EndOfTurnUseAlt {
 		eouVal, eouHas = result.EndOfTurnAlt, result.HasEndOfTurnAlt
 	}
 	eouDecides := eouHas && eouThr > 0
 	eouComplete := !eouHas || eouVal >= eouThr
 	if result.HasEndOfTurn || result.HasEndOfTurnAlt {
 		ms.logger.Info("End of turn",
-			"eou", eouOrNil(result), "eou_alt", eouAltOrNil(result), "eou_text", eouTextOrNil(result), "uses_alt", ms.orch.config.EndOfTurnUseAlt,
+			"eou", eouOrNil(result), "eou_alt", eouAltOrNil(result), "eou_text", eouTextOrNil(result), "uses_alt", ms.orch.conf().EndOfTurnUseAlt,
 			"lexical_complete", lexicalComplete, "threshold", eouThr, "decides", eouDecides,
 			"transcript", ContentForLog(transcript))
 	}
@@ -2389,7 +2389,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 	// over a continuation.
 	turnoSaysHold := false
 	// Turno's prosody joins the recogniser's heads: when TURNO_HOLD_THRESHOLD is set, a turn it reads as unfinished is held whoever else says finished.
-	if thr := ms.orch.config.TurnoHoldThreshold; thr > 0 && ms.turnoTurn != nil && turnoFrames > 0 {
+	if thr := ms.orch.conf().TurnoHoldThreshold; thr > 0 && ms.turnoTurn != nil && turnoFrames > 0 {
 		// p_incomplete + p_wait: "not finished" and "pausing, expecting to go
 		// on" are both reasons to keep the floor with the caller.
 		turnoSaysHold = (turnoState[1] + turnoState[3]) >= thr
@@ -2405,7 +2405,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		// Only for a turn of three words or more: the text head's score on a one- or two-word reply ("sí", "vale", "gracias") is not
 		// reliable, and holding such a reply for seconds reads as the agent ignoring the caller (2026-11-04).
 		if countWords(transcript) >= 3 {
-			if thr := ms.orch.config.EndOfTurnOpenThreshold; thr > 0 {
+			if thr := ms.orch.conf().EndOfTurnOpenThreshold; thr > 0 {
 				if open, ok := openScore(result, eouVal); ok && open < thr {
 					unfinished = true
 				}
@@ -2418,33 +2418,33 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 	if listen != nil {
 		unfinished, adaptMs = true, 0 // the pieces of a dictation read as finished turns: the wait below is the listening one
 	}
-	if eouDecides && !unfinished && adaptMs > 0 && ms.orch.config.EndOfTurnAdaptAnswerNow {
+	if eouDecides && !unfinished && adaptMs > 0 && ms.orch.conf().EndOfTurnAdaptAnswerNow {
 		// A caller who has shown in this call that they resume gets a pause even when the heads say finished.
 		unfinished, adaptOnly = true, true
 	}
 	eouLogged := false
 	if ms.turnComp != nil && unfinished {
-		waitMs := ms.orch.config.SilenceConfirmationMs
+		waitMs := ms.orch.conf().SilenceConfirmationMs
 		if waitMs <= 0 {
 			waitMs = 800
 		}
-		if eouDecides && ms.orch.config.EndOfTurnWaitMs > 0 {
-			waitMs = ms.orch.config.EndOfTurnWaitMs
+		if eouDecides && ms.orch.conf().EndOfTurnWaitMs > 0 {
+			waitMs = ms.orch.conf().EndOfTurnWaitMs
 		}
 		// Clearly unfinished, by the words (eou_text) or by how it sounded (the deciding probability itself): give the
 		// caller the longer margin.
 		open, ok := openScore(result, eouVal)
-		if eouDecides && ok && ms.orch.config.EndOfTurnOpenThreshold > 0 &&
-			ms.orch.config.EndOfTurnOpenWaitMs > waitMs && open < ms.orch.config.EndOfTurnOpenThreshold {
+		if eouDecides && ok && ms.orch.conf().EndOfTurnOpenThreshold > 0 &&
+			ms.orch.conf().EndOfTurnOpenWaitMs > waitMs && open < ms.orch.conf().EndOfTurnOpenThreshold {
 			ms.logger.Info("End of turn: the words read as clearly unfinished, longer wait",
-				"open_score", open, "threshold", ms.orch.config.EndOfTurnOpenThreshold,
-				"wait_ms_before", waitMs, "wait_ms_after", ms.orch.config.EndOfTurnOpenWaitMs)
-			waitMs = ms.orch.config.EndOfTurnOpenWaitMs
+				"open_score", open, "threshold", ms.orch.conf().EndOfTurnOpenThreshold,
+				"wait_ms_before", waitMs, "wait_ms_after", ms.orch.conf().EndOfTurnOpenWaitMs)
+			waitMs = ms.orch.conf().EndOfTurnOpenWaitMs
 		}
 		if !eouDecides && lexicalComplete && turnoSaysHold {
 			// Text looks done and only prosody disagrees, so this is a grace
 			// window rather than a full mid-thought wait.
-			hold := ms.orch.config.TurnoHoldMs
+			hold := ms.orch.conf().TurnoHoldMs
 			if hold <= 0 {
 				hold = 350
 			}
@@ -2453,7 +2453,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 			}
 			ms.logger.Info("Turno hold: text looked complete but prosody says the speaker is not done",
 				"p_incomplete", turnoState[1], "p_wait", turnoState[3],
-				"threshold", ms.orch.config.TurnoHoldThreshold, "hold_ms", waitMs,
+				"threshold", ms.orch.conf().TurnoHoldThreshold, "hold_ms", waitMs,
 				"transcript", ContentForLog(transcript))
 		}
 
@@ -2472,14 +2472,14 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		// set) and no live horizon head crosses 0.5 (v6 peaks at 0.48 on real speech), so this assist does not fire
 		// there (re-checked 2026-12-02); it serves hosts whose recogniser gives no end-of-turn probability.
 		horizonAssisted := false
-		if thr := ms.orch.config.TurnoHorizonAssistThreshold; thr > 0 && !eouDecides &&
+		if thr := ms.orch.conf().TurnoHorizonAssistThreshold; thr > 0 && !eouDecides &&
 			!lexicalComplete && !turnoSaysHold &&
 			ms.turnoTurn != nil && turnoFrames > 0 && turnoHorizon[0] >= thr {
-			factor := ms.orch.config.TurnoHorizonAssistFactor
+			factor := ms.orch.conf().TurnoHorizonAssistFactor
 			if factor <= 0 || factor >= 1 {
 				factor = 0.25
 			}
-			floor := ms.orch.config.TurnoHorizonAssistMinMs
+			floor := ms.orch.conf().TurnoHorizonAssistMinMs
 			if floor <= 0 {
 				floor = 120
 			}
@@ -2510,7 +2510,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 			eouRule = "listening"
 		} else if adaptOnly {
 			eouRule = "adapt_wait"
-		} else if eouDecides && ms.orch.config.EndOfTurnOpenWaitMs > 0 && waitMs-adaptMs == ms.orch.config.EndOfTurnOpenWaitMs && waitMs-adaptMs > ms.orch.config.EndOfTurnWaitMs {
+		} else if eouDecides && ms.orch.conf().EndOfTurnOpenWaitMs > 0 && waitMs-adaptMs == ms.orch.conf().EndOfTurnOpenWaitMs && waitMs-adaptMs > ms.orch.conf().EndOfTurnWaitMs {
 			eouRule = "open_wait"
 		}
 		ms.logEOUDecision(seq, result, transcript, eouRule, waitMs, lexicalComplete, turnoState, turnoFrames, adaptMs)
@@ -2629,7 +2629,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		return
 	}
 	if pendingBarge {
-		minWords := ms.orch.config.MinWordsToInterrupt
+		minWords := ms.orch.conf().MinWordsToInterrupt
 		if listen != nil {
 			minWords = 0 // a single word over the agent's "tell me" is the first piece
 		}
@@ -2706,7 +2706,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		// speech an echo when the agent was silent while it began (correlateEnvelopesFrom), and a
 		// veto never drops the caller into silence: settleEchoVeto resumes the reply, joins the
 		// utterance to the one before it, or says again what the echo cost.
-		if !ms.orch.config.DisableEchoVeto {
+		if !ms.orch.conf().DisableEchoVeto {
 			ms.mu.Lock()
 			currentlySpeaking := ms.lastResponseText
 			replySoFar := ""
@@ -3028,7 +3028,7 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 	// Measured from the interrupt itself, not from now — the STT+LLM work
 	// already done to get here usually covers most or all of this window,
 	// so this rarely adds its configured value in full on top.
-	backoff := ms.orch.config.PostInterruptBackoff
+	backoff := ms.orch.conf().PostInterruptBackoff
 	ms.mu.Lock()
 	sinceInterrupt := time.Since(ms.interruptedAt)
 	ms.mu.Unlock()
@@ -4138,7 +4138,7 @@ func (ms *ManagedStream) monitorInactivity() {
 	ms.mu.Lock()
 	timeout := 10 * time.Second
 	if ms.orch != nil {
-		timeout = ms.orch.config.SilenceTimeout
+		timeout = ms.orch.conf().SilenceTimeout
 	}
 	ms.mu.Unlock()
 
@@ -4155,7 +4155,7 @@ func (ms *ManagedStream) monitorInactivity() {
 	checkIns := 1
 	var onSilence func()
 	if ms.orch != nil {
-		checkIns, onSilence = max(1, ms.orch.config.SilenceCheckIns), ms.orch.config.OnSilence
+		checkIns, onSilence = max(1, ms.orch.conf().SilenceCheckIns), ms.orch.conf().OnSilence
 	}
 
 	for {

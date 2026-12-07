@@ -85,7 +85,7 @@ func (p *prerendered) discard() {
 // to. It deliberately renders only the FIRST segment: that is the one that sets time-to-first-audio,
 // and on a miss it is the only work thrown away.
 func (ms *ManagedStream) prerenderFirstSegment(response string) {
-	if ms.orch == nil || !ms.orch.config.SpeculativePrerender {
+	if ms.orch == nil || !ms.orch.conf().SpeculativePrerender {
 		return
 	}
 	segs := splitSentences(response)

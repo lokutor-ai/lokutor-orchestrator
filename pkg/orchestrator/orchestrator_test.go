@@ -305,3 +305,10 @@ func TestCallerRecordInSystemPrompt(t *testing.T) {
 		t.Fatal("clearing the record left it in the prompt")
 	}
 }
+
+// orchWith is a bare Orchestrator holding cfg, for tests that need no providers.
+func orchWith(cfg Config) *Orchestrator {
+	o := &Orchestrator{}
+	o.cfg.Store(&cfg)
+	return o
+}

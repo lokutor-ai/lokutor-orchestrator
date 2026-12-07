@@ -86,7 +86,7 @@ func TestPromptTellsTheModelNotToMirrorAMistranscribedLanguage(t *testing.T) {
 }
 
 func TestSetSystemPromptUsesTheSessionLanguage(t *testing.T) {
-	o := &Orchestrator{config: Config{}}
+	o := orchWith(Config{})
 	for _, lang := range []Language{LanguageCa, LanguageGl, LanguageEu} {
 		s := &ConversationSession{CurrentLanguage: lang, MaxMessages: 20}
 		o.SetSystemPrompt(s, "persona")
@@ -132,7 +132,7 @@ func instructionsNaming(name string) []string {
 var englishInstructions = instructionsNaming("English")
 
 func TestSetLanguageLeavesNoTraceOfThePreviousLanguage(t *testing.T) {
-	o := &Orchestrator{config: Config{}}
+	o := orchWith(Config{})
 	for _, lang := range []Language{LanguageEs, LanguageCa, LanguageGl, LanguageEu, LanguageFr} {
 		s := NewConversationSession("s") // starts on LanguageEn, as production does
 		o.SetSystemPrompt(s, "You help people book appointments.")
@@ -165,7 +165,7 @@ func TestSetLanguageLeavesNoTraceOfThePreviousLanguage(t *testing.T) {
 
 // Switching language twice must not leave sediment from the first switch either.
 func TestSetLanguageIsIdempotentAcrossSwitches(t *testing.T) {
-	o := &Orchestrator{config: Config{}}
+	o := orchWith(Config{})
 	s := NewConversationSession("s")
 	o.SetSystemPrompt(s, "persona")
 	o.SetLanguage(s, LanguageEs)
@@ -190,7 +190,7 @@ func TestSetLanguageIsIdempotentAcrossSwitches(t *testing.T) {
 // — the strongest instruction in the prompt, telling it to override the caller it was supposed to
 // follow.
 func TestUnpinnedLanguageDoesNotInstructEnglish(t *testing.T) {
-	o := &Orchestrator{config: Config{}}
+	o := orchWith(Config{})
 	for _, lang := range []Language{"", "auto", "na"} {
 		if languageIsPinned(lang) {
 			t.Errorf("languageIsPinned(%q) = true; auto-detect would be treated as a real language", lang)
@@ -228,7 +228,7 @@ func TestUnpinnedLanguageDoesNotInstructEnglish(t *testing.T) {
 func TestLanguageSectionOverridesTheAgentsOwnPrompt(t *testing.T) {
 	spanishPinningPrompt := "Eres Cristina. Hablas español de España, con acento natural. " +
 		"Haces llamadas telefónicas en español."
-	o := &Orchestrator{config: Config{}}
+	o := orchWith(Config{})
 	s := NewConversationSession("s")
 	o.SetSystemPrompt(s, spanishPinningPrompt)
 	o.SetLanguage(s, LanguageCa)

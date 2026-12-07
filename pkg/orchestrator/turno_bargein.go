@@ -70,10 +70,10 @@ const turnoTurnCompletionExperiment = "turno_turn_completion"
 // configured. Nil-safe and non-blocking by contract, so call sites in the
 // audio path don't need to guard.
 func (ms *ManagedStream) recordExperiment(experiment, variant, unitID string, metrics, label map[string]interface{}) {
-	if ms.orch == nil || ms.orch.config.RecordExperiment == nil {
+	if ms.orch == nil || ms.orch.conf().RecordExperiment == nil {
 		return
 	}
-	ms.orch.config.RecordExperiment(experiment, variant, unitID, metrics, label)
+	ms.orch.conf().RecordExperiment(experiment, variant, unitID, metrics, label)
 }
 
 // openingUnitID identifies one utterance across the several observations it
