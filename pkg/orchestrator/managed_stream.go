@@ -4172,6 +4172,17 @@ func (ms *ManagedStream) monitorInactivity() {
 			if ms.listening != nil && ms.listening.Silence > 0 {
 				wait = ms.listening.Silence
 			}
+			// What the caller is still hearing. A reply is synthesised faster than it plays, so the state is Idle
+			// long before the caller has heard its end, and lastActivityAt alone does not keep the check-in away
+			// until then: speakText dates it at the estimated end of playback, but every frame of speech from the
+			// caller resets it to that instant (updateActivity), also speech that takes no turn (a "sí?" or a cough
+			// over the agent). The check-in was then spoken a silence timeout after that sound, over the agent's
+			// own sentence or straight after its question. The playout timeline is cut when the floor is really
+			// taken and shifted when playback pauses, so it says when the caller has heard the reply.
+			var playingUntil time.Time
+			if ms.playout.gen == ms.payloadGen {
+				playingUntil = ms.playout.end
+			}
 			ms.mu.Unlock()
 
 			if ms.isClosed.Load() {
@@ -4179,6 +4190,13 @@ func (ms *ManagedStream) monitorInactivity() {
 			}
 			if ms.held.Load() { // on hold: nobody is expected to speak, and the hold's end restarts the clock
 				continue
+			}
+
+			if playingUntil.After(time.Now()) {
+				continue // the agent is still being heard: nobody is silent yet
+			}
+			if playingUntil.After(lastActivity) {
+				lastActivity = playingUntil // the silence starts when the caller has heard the reply
 			}
 
 			if !thinking && !speaking && !userSpeaking {
