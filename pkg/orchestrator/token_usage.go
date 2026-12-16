@@ -187,6 +187,9 @@ type TokenCache struct {
 	CachedTokens     int
 	CacheWriteTokens int
 	CostUSD          float64
+	// DiscountedTokens are the CachedTokens the host charged less for. A host can report cached tokens and charge them
+	// whole (Cerebras), so a bill that passes the saving on reads these.
+	DiscountedTokens int
 }
 
 // RecordCache adds a report's cache counts and cost; like Record, later calls accumulate.
@@ -199,6 +202,7 @@ func (u *TokenUsage) RecordCache(c TokenCache) {
 	u.cache.CachedTokens += c.CachedTokens
 	u.cache.CacheWriteTokens += c.CacheWriteTokens
 	u.cache.CostUSD += c.CostUSD
+	u.cache.DiscountedTokens += c.DiscountedTokens
 }
 
 // SetUpstream records the host that served a request; a later request overwrites, as SetAnsweredBy.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -94,9 +95,14 @@ func (s *sentRequest) usage(u usagePayload) {
 		return
 	}
 	s.reported = true
+	u.cacheDiscounted = cacheIsCheaper(s.model)
 	recordUsage(s.ctx, u)
 	orchestrator.SessionMeterFrom(s.ctx).LearnRatio(s.model, u.PromptTokens, s.chars)
 }
+
+// cacheIsCheaper reports whether every host of the model charges less for a token read from its prompt cache: Anthropic's
+// models cost a tenth of the input price there on every host. Others are not assumed to.
+func cacheIsCheaper(model string) bool { return strings.HasPrefix(model, "anthropic/") }
 
 // end closes the request, counting it as an estimate if it has to be.
 func (s *sentRequest) end() {

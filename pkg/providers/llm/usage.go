@@ -28,6 +28,8 @@ type usagePayload struct {
 		CacheWriteTokens int `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 	Cost float64 `json:"cost"`
+	// cacheDiscounted: the model's hosts charge less for a cached token (sent.go cacheIsCheaper).
+	cacheDiscounted bool
 }
 
 // requestStreamUsage asks an OpenAI-compatible endpoint to append a usage chunk to the stream.
@@ -47,6 +49,9 @@ func recordUsage(ctx context.Context, u usagePayload) {
 	orchestrator.SessionMeterFrom(ctx).Add(orchestrator.TokenCategoryFrom(ctx), u.PromptTokens, u.CompletionTokens)
 	c := orchestrator.TokenCache{CachedTokens: u.PromptTokensDetails.CachedTokens,
 		CacheWriteTokens: u.PromptTokensDetails.CacheWriteTokens, CostUSD: u.Cost}
+	if u.cacheDiscounted {
+		c.DiscountedTokens = c.CachedTokens
+	}
 	orchestrator.TokenUsageFrom(ctx).RecordCache(c)
 	orchestrator.SessionMeterFrom(ctx).AddCache(orchestrator.TokenCategoryFrom(ctx), c)
 }

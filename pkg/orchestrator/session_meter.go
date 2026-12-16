@@ -35,11 +35,13 @@ type TokenCount struct {
 	Completion int64 `json:"completion"`
 	Requests   int   `json:"requests"`
 	// Of Prompt, the tokens the provider's prompt cache served and wrote, and the provider's own price
-	// for the requests (USD), where it reports them. For our cost, not the customer's bill: the bill
-	// prices Prompt whole.
-	CachedPrompt int64   `json:"cached_prompt,omitempty"`
-	CacheWrite   int64   `json:"cache_write,omitempty"`
-	CostUSD      float64 `json:"cost_usd,omitempty"`
+	// for the requests (USD), where it reports them. For our cost; what a
+	// bill may discount is DiscountedPrompt.
+	CachedPrompt int64 `json:"cached_prompt,omitempty"`
+	CacheWrite   int64 `json:"cache_write,omitempty"`
+	// Of CachedPrompt, the tokens the host charged less for: what a bill may discount.
+	DiscountedPrompt int64   `json:"discounted_prompt,omitempty"`
+	CostUSD          float64 `json:"cost_usd,omitempty"`
 	// Of Prompt and Completion, the tokens estimated for requests no provider reported (AddEstimate).
 	EstPrompt     int64 `json:"est_prompt,omitempty"`
 	EstCompletion int64 `json:"est_completion,omitempty"`
@@ -185,6 +187,7 @@ func (m *SessionMeter) AddCache(category string, c TokenCache) {
 	}
 	t.CachedPrompt += int64(max(c.CachedTokens, 0))
 	t.CacheWrite += int64(max(c.CacheWriteTokens, 0))
+	t.DiscountedPrompt += int64(min(max(c.DiscountedTokens, 0), max(c.CachedTokens, 0)))
 	t.CostUSD += max(c.CostUSD, 0)
 }
 
