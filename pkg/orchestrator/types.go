@@ -422,6 +422,10 @@ type Config struct {
 	// answer is needed, the everyday word over the written one. Off: the section as before, byte for byte.
 	SpeakingRulesV2 bool
 
+	// PinnedLanguageNote puts a short note after the caller's words in every reply request of a call whose language is
+	// pinned: "(Reply in English, with only the words the caller hears.)" (language_note.go). Off: requests as before.
+	PinnedLanguageNote bool
+
 	// EndOfTurnUseAlt makes EndOfTurnAlt (the recogniser's second head) the probability EndOfTurnThreshold decides on,
 	// instead of EndOfTurn.
 	EndOfTurnUseAlt bool
@@ -799,6 +803,8 @@ type ConversationSession struct {
 	// speakingV2 is Config.SpeakingRulesV2 when the session was made (NewSessionWithDefaults): which "# How you speak"
 	// every rendering of this session's system prompt uses.
 	speakingV2 bool
+	// languageNote is Config.PinnedLanguageNote when the session was made (NewSessionWithDefaults): ReplyNotes.
+	languageNote bool
 	// stepPrompt is the step message's content (SetStepPrompt), "" for none.
 	stepPrompt string
 }

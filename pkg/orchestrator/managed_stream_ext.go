@@ -823,11 +823,11 @@ func (ms *ManagedStream) runStreamingLLM(ctx context.Context, provider Streaming
 					tools = ms.session.GetTools()
 					sProv, streaming := ms.orch.GetLLMProvider().(StreamingLLMProvider)
 					if !streaming || len(tools) == 0 {
-						responseText, err = ms.orch.GetLLMProvider().Complete(ctx, ms.session.GetContextCopy(), tools)
+						responseText, err = ms.orch.GetLLMProvider().Complete(ctx, withReplyNotes(ms.session.GetContextCopy(), ms.session), tools)
 						return responseText, made, err
 					}
 					var calls []toolExchange
-					responseText, err = sProv.StreamComplete(ctx, ms.session.GetContextCopy(), tools,
+					responseText, err = sProv.StreamComplete(ctx, withReplyNotes(ms.session.GetContextCopy(), ms.session), tools,
 						func(chunk string) error { return nil }, // text handled below
 						func(tc ToolCallEventData) error {
 							// The same dispatchToolCall as round one: a server handler (15 s timeout) or

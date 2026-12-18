@@ -607,6 +607,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 	// logging never affects behavior, and the barge-in assist only ever
 	// relaxes a gate the STT-confirmation path would reach anyway — so a
 	// load failure just leaves both disabled (logged, not fatal).
+	ms.speculator.SetReplyNotes(ms.session.ReplyNotes) // the turn's notes on its guesses too (language_note.go)
 	ms.startBackchannelShadow(cfg)
 	if cfg.TurnoModelPath != "" {
 		if _, err := os.Stat(cfg.TurnoModelPath); err == nil {

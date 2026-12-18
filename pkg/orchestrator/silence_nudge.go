@@ -94,6 +94,11 @@ func callerAwaitingReply(msgs []Message) bool {
 // answers them, which is right. Telling it "do not answer any earlier question" would leave them
 // unanswered twice.
 func (ms *ManagedStream) llmMessages(transcript string) []Message {
+	return withReplyNotes(ms.llmMessagesBare(transcript), ms.session)
+}
+
+// llmMessagesBare is llmMessages without the reply notes (language_note.go).
+func (ms *ManagedStream) llmMessagesBare(transcript string) []Message {
 	msgs := ms.session.GetContextCopy()
 	if transcript == farewellTrigger {
 		ms.mu.Lock()

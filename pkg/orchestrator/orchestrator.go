@@ -455,6 +455,7 @@ func (o *Orchestrator) NewSessionWithDefaults(userID string) *ConversationSessio
 	session.CurrentVoice = o.conf().VoiceStyle
 	session.CurrentLanguage = o.conf().Language
 	session.speakingV2 = o.conf().SpeakingRulesV2
+	session.languageNote = o.conf().PinnedLanguageNote
 	return session
 }
 

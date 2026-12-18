@@ -77,6 +77,8 @@ type SpeculativeExecutor struct {
 
 	// onFinish is told about every run as it ends (see SpeculativeRun).
 	onFinish func(SpeculativeRun)
+	// notes are what follow the caller's words in every request this executor makes (SetReplyNotes, language_note.go).
+	notes func() []Message
 	// runID numbers runs so a superseded or cancelled run finishing late cannot overwrite the state
 	// of the run that replaced it; runTranscript is what the current run is guessing on.
 	runID         int
@@ -88,6 +90,10 @@ type SpeculativeExecutor struct {
 	streamTokens *TokenUsage
 	taken        int
 }
+
+// SetReplyNotes gives every request this executor makes the messages notes returns after the caller's words, as the
+// turn's own request has them (ConversationSession.ReplyNotes). Set it before the first run.
+func (se *SpeculativeExecutor) SetReplyNotes(notes func() []Message) { se.notes = notes }
 
 func NewSpeculativeExecutor(intervalMs int) *SpeculativeExecutor {
 	if intervalMs <= 0 {
@@ -286,6 +292,9 @@ func (se *SpeculativeExecutor) Start(ctx context.Context, orch *Orchestrator, au
 		}
 
 		messages := append(append([]Message{}, historySnapshot...), Message{Role: "user", Content: partial})
+		if se.notes != nil {
+			messages = append(messages, se.notes()...)
+		}
 		capCtx, capture := WithToolCallCapture(sCtx)
 		response, err := orch.GetLLMProvider().Complete(capCtx, messages, tools)
 		calls := capture.Calls()
@@ -465,6 +474,7 @@ func (se *SpeculativeExecutor) launch(
 	cand *SpecCandidate,
 ) bool {
 	transcript = strings.TrimSpace(transcript)
+	notes := se.notes
 	if orch == nil || orch.GetLLMProvider() == nil || len(transcript) < 2 {
 		return false
 	}
@@ -570,6 +580,9 @@ func (se *SpeculativeExecutor) launch(
 
 		messages := append(append([]Message{}, historySnapshot...), Message{Role: "user", Content: transcript})
 		messages = append(messages, tail...)
+		if notes != nil {
+			messages = append(messages, notes()...)
+		}
 		var response string
 		var err error
 		var calls []ToolCallEventData
