@@ -526,7 +526,9 @@ type ManagedStream struct {
 	ttsMu sync.Mutex
 
 	// Client-side tool calls: map of callID -> result channels
-	clientToolResults   map[string]chan string
+	clientToolResults map[string]chan string
+	// earlyToolResults holds a result submitted before its waiter registered (see SubmitToolResult).
+	earlyToolResults    map[string]string
 	clientToolResultsMu sync.Mutex
 
 	// fillers rotates the line spoken while a tool runs (tool_filler.go).
@@ -601,6 +603,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 		speakingRateWindow: make([]float64, 0, 20),
 		preSpeechBuf:       bytes.NewBuffer(make([]byte, 0, 300*cfg.SampleRate*2/1000)),
 		clientToolResults:  make(map[string]chan string),
+		earlyToolResults:   make(map[string]string),
 	}
 
 	// Initialize Turno if configured. This is additive: VAD shadow
@@ -3806,6 +3809,14 @@ func (ms *ManagedStream) SubmitToolResult(callID string, result string) {
 	ch, ok := ms.clientToolResults[callID]
 	if ok {
 		delete(ms.clientToolResults, callID)
+	} else if callID != "" {
+		// The ToolCall event is emitted before dispatchToolCall registers its waiter, so a client that
+		// answers at once (the phone's transfer_call does, 2026-12-19) can get here first. The result was
+		// dropped and the waiter timed out 10 s later: the transfer never dialled. Kept for the waiter.
+		if ms.earlyToolResults == nil || len(ms.earlyToolResults) > 64 {
+			ms.earlyToolResults = make(map[string]string)
+		}
+		ms.earlyToolResults[callID] = result
 	}
 	ms.clientToolResultsMu.Unlock()
 	if ok {

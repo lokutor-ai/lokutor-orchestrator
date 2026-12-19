@@ -206,6 +206,11 @@ func (ms *ManagedStream) runToolCall(ctx context.Context, tcData ToolCallEventDa
 	// Client-side tool: create a channel and wait for the client to respond.
 	ch := make(chan string, 1)
 	ms.clientToolResultsMu.Lock()
+	if early, ok := ms.earlyToolResults[tcData.CallID]; ok {
+		delete(ms.earlyToolResults, tcData.CallID)
+		ms.clientToolResultsMu.Unlock()
+		return early
+	}
 	ms.clientToolResults[tcData.CallID] = ch
 	ms.clientToolResultsMu.Unlock()
 	defer func() {
