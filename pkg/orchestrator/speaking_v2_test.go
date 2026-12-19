@@ -8,7 +8,7 @@ import (
 // With the switch off, every rendering is the one composeSystemPrompt always made.
 func TestSpeakingRulesV2OffIsUnchanged(t *testing.T) {
 	for _, lang := range []Language{"es", "es-AR", "ca", "en", "fr", "", "auto"} {
-		if composeSystemPromptRules("persona", lang, "mem", "rec", false) != composeSystemPrompt("persona", lang, "mem", "rec") {
+		if composeSystemPromptRules("persona", lang, "mem", "rec", rulesV1) != composeSystemPrompt("persona", lang, "mem", "rec") {
 			t.Fatalf("%q: off is not the old prompt", lang)
 		}
 	}
@@ -27,7 +27,7 @@ func TestSpeakingRulesV2Sections(t *testing.T) {
 		{"", `"I don't know"`},
 	}
 	for _, c := range cases {
-		p := composeSystemPromptRules("persona", c.lang, "", "", true)
+		p := composeSystemPromptRules("persona", c.lang, "", "", rulesV2)
 		if !strings.Contains(p, c.want) {
 			t.Errorf("%q: v2 prompt lacks %q", c.lang, c.want)
 		}
@@ -71,5 +71,19 @@ func TestSpeakingRulesV2FollowsTheSession(t *testing.T) {
 	off.SetSystemPrompt(s2, "Eres la recepcionista.")
 	if s2.Context[0].Content != composeSystemPrompt("Eres la recepcionista.", "es", "", "") {
 		t.Fatal("a session without the switch does not get the old prompt")
+	}
+}
+
+func TestSpeakingRulesV3SpanishOnly(t *testing.T) {
+	es := composeSystemPromptRules("persona", "es", "", "", rulesV3)
+	if !strings.Contains(es, "Speak in runs") {
+		t.Fatal("Spanish call on v3 lacks the third section")
+	}
+	en := composeSystemPromptRules("persona", "en", "", "", rulesV3)
+	if en != composeSystemPromptRules("persona", "en", "", "", rulesV2) {
+		t.Fatal("English call on v3 must render the second section")
+	}
+	if speakingRulesFor(true, true) != rulesV3 || speakingRulesFor(true, false) != rulesV2 || speakingRulesFor(false, false) != rulesV1 {
+		t.Fatal("speakingRulesFor")
 	}
 }
