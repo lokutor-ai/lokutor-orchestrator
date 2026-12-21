@@ -2195,7 +2195,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		// resolvePendingBargeIn emits BotResumed itself now, with the actual
 		// resulting status -- a second nil-payload emission here would just be
 		// a redundant, less-informative duplicate.
-		ms.resolvePendingBargeInFor(true)
+		ms.resumeOrSayTheRest(ctx)
 		return
 	}
 
@@ -2221,7 +2221,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		ms.logger.Info("Utterance discarded as noise, resuming bot",
 			"transcript", ContentForLog(result.Text), "reason", "recogniser_filler", "over_agent", overAgent,
 			"no_speech_prob", result.NoSpeechProb, "audio_duration_ms", duration.Milliseconds())
-		ms.resolvePendingBargeInFor(true)
+		ms.resumeOrSayTheRest(ctx)
 		return
 	case fillerAskRepeat:
 		ms.logger.Warn("Recogniser returned an English filler for the caller's turn in another language — asking the caller to repeat",
@@ -4217,7 +4217,9 @@ func (ms *ManagedStream) monitorInactivity() {
 
 			if !thinking && !speaking && !userSpeaking {
 				if idle := time.Since(lastActivity); idle > wait {
+					ms.mu.Lock()
 					ms.updateActivity()
+					ms.mu.Unlock()
 					go func() {
 						ms.mu.Lock()
 						// Also recover from StateInterrupted: a stuck/wedged

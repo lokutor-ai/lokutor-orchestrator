@@ -105,3 +105,68 @@ func TestShortReplyGivesWayToTheNextTurn(t *testing.T) {
 		t.Fatal("answered words another turn had taken")
 	}
 }
+
+// A browser stopped the reply for a sound that was nothing: the part not heard is said, once.
+func TestNoiseThatStoppedTheReply(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		on      bool
+		trigger string
+		want    bool
+	}{
+		{"says the rest", true, "", true},
+		{"off", false, "", false},
+		{"only once", true, "resay", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stream := playThroughStream(t)
+			cfg := *stream.orch.conf()
+			cfg.AnswerShortReplies = c.on
+			stream.orch.UpdateConfig(cfg)
+			stream.onVADStart(StateIdle)
+			now := time.Now()
+			stream.mu.Lock()
+			stream.lastUtt = &committedUtterance{}
+			stream.responseTrigger = c.trigger
+			stream.onset.at = now.Add(-500 * time.Millisecond)
+			gen := stream.payloadGen
+			stream.mu.Unlock()
+			stream.stopPlayThroughIfDue(now)
+			stream.mu.Lock()
+			stopped := stream.onset.stopped
+			stream.vadSpeaking = false
+			stream.mu.Unlock()
+			if !stopped {
+				t.Fatal("the sound did not stop the reply")
+			}
+			stream.resumeOrSayTheRest(context.Background())
+			stream.mu.Lock()
+			got := stream.payloadGen > gen
+			stream.mu.Unlock()
+			if got != c.want {
+				t.Fatalf("said the rest = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// The first second of the opening keeps its guard; a check-in before the caller's first turn has none.
+func TestCheckInIsNotTheOpening(t *testing.T) {
+	stream := playThroughStream(t)
+	cfg := *stream.orch.conf()
+	cfg.AnswerShortReplies = true
+	stream.orch.UpdateConfig(cfg)
+	stream.onVADStart(StateIdle)
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	stream.lastUtt, stream.carry = nil, nil
+	stream.onset.heardAtStart = 300 * time.Millisecond
+	stream.responseTrigger = "opening"
+	if !stream.overOpeningStartLocked() {
+		t.Fatal("the opening lost its guard")
+	}
+	stream.responseTrigger = "silence_timeout"
+	if stream.overOpeningStartLocked() {
+		t.Fatal("a check-in is guarded as the opening")
+	}
+}

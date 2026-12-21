@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"context"
 	"strings"
 	"time"
 )
@@ -17,6 +18,10 @@ import (
 //   - over a silence check-in, one word is enough to take the floor: the check-in asked for exactly that;
 //   - over the call's opening, or in the last shortReplyTail of any reply, the words are answered as the caller's turn
 //     once the agent has been heard to the end and nobody has spoken for shortReplyQuiet.
+//
+//   - over a reply that a sound stopped and that turned out to be nothing (a browser discards its queue after 400 ms of
+//     speech), the rest of the reply is said, once: 57 replies in the 14 days to 2026-12-21 ended there, and the line
+//     stayed silent until the check-in.
 //
 // Words said earlier in a longer reply stay what they were, a listener's "sí", and wait for the next turn.
 
@@ -109,5 +114,24 @@ func (ms *ManagedStream) answerShortReply(gen int, opening bool) {
 		ms.directed(ms.ctx, words)
 		ms.runLLMAndTTS(ms.ctx, words)
 		return
+	}
+}
+
+// resumeOrSayTheRest settles a tentative barge-in that was noise: the reply goes on, or, when the transport was already
+// told to stop and nothing is left to resume, the part the caller did not hear is said again (resayLostReply). Once: a
+// room that cuts that too is not talked over a third time.
+func (ms *ManagedStream) resumeOrSayTheRest(ctx context.Context) {
+	now := time.Now()
+	ms.mu.Lock()
+	gen, lost := ms.payloadGen, ""
+	if ms.answersShortReplies() && ms.pendingBargeIn && ms.pendingBargeGen == gen && !ms.vadSpeaking &&
+		ms.responseTrigger != "resay" && !ms.replyWillResumeLocked(now) {
+		lost = ms.lostReplyLocked(gen, now)
+	}
+	ms.mu.Unlock()
+	ms.resolvePendingBargeInFor(true)
+	if lost != "" {
+		ms.logger.Info("Noise stopped the reply: saying the rest", "gen", gen, "lost_len", len(lost))
+		ms.resayLostReply(ctx, gen, lost)
 	}
 }
