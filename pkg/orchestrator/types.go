@@ -417,6 +417,11 @@ type Config struct {
 	// dropped as before.
 	KeepShortBargeIns bool
 
+	// AnswerShortReplies answers a word or two said where a reply comes: over a silence check-in, over the call's
+	// opening, or in the last second of a reply (short_replies.go). Needs KeepShortBargeIns for the last two. Off:
+	// those words wait for the caller's next turn, which may never come.
+	AnswerShortReplies bool
+
 	// SpeakingRulesV2 gives the call's system prompt the second "# How you speak" (speaking_v2.go): short sentences
 	// joined the way people join them out loud, a comma only where a person would breathe, a question only when an
 	// answer is needed, the everyday word over the written one. Off: the section as before, byte for byte.

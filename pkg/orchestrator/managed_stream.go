@@ -2637,6 +2637,9 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		if listen != nil {
 			minWords = 0 // a single word over the agent's "tell me" is the first piece
 		}
+		if ms.overCheckIn() {
+			minWords = 0 // "are you still there?" is answered with one word (short_replies.go)
+		}
 		effectiveMinWords := minWords
 		turnoAssisted := ms.turno != nil && turnoPeak >= ms.turnoBargeinAssistThr
 		if turnoAssisted {
@@ -2680,6 +2683,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 					"audio_duration_ms", duration.Milliseconds(), "held_turn", carryBase != nil)
 				ms.keepShortAside(ownTranscript)
 				ms.resolvePendingBargeInFor(true)
+				ms.answerShortReplyLater()
 				return
 			}
 		} else if turnoAssisted && countWords(gateWords) < minWords {
