@@ -310,6 +310,9 @@ type ManagedStream struct {
 	// values — which is how the silence nudge came to be logged as a turn with a 10-25 SECOND
 	// ck_pre_llm_ms and every checkpoint at zero. See logBotInitiatedLatency.
 	responseTrigger string
+	// checkInGen is the last reply that was a silence check-in. responseTrigger cannot say it once the caller has
+	// spoken: the end of their speech clears it, before the utterance is judged (short_replies.go).
+	checkInGen int
 	// lastDropLogGen rate-limits the dropped-audio warning to one line per
 	// response rather than one per frame.
 	lastDropLogGen int
@@ -2879,6 +2882,9 @@ func (ms *ManagedStream) runLLMAndTTS(ctx context.Context, transcript string) {
 	ms.payloadGen++
 	gen := ms.payloadGen
 	ms.responseTrigger = responseTriggerFor(transcript)
+	if transcript == silenceTimeoutTrigger {
+		ms.checkInGen = gen
+	}
 	// Only a caller's turn has an sttEnd of its own to measure from. For a bot-initiated response
 	// sttEndTime belongs to the previous caller turn, and the span to it is how long the caller has
 	// been quiet, not how long anything took.

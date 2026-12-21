@@ -32,7 +32,9 @@ func shortReplyCall(t *testing.T, on bool, trigger string, earlierTurn bool, wor
 	now := time.Now()
 	ms.mu.Lock()
 	ms.payloadGen++
-	ms.responseTrigger = trigger
+	if trigger == "silence_timeout" {
+		ms.checkInGen = ms.payloadGen
+	}
 	ms.lastResponseText = "¿Hablo con el restaurante?"
 	ms.playout.schedule(ms.payloadGen, 1, "¿Hablo con el restaurante?", now, left)
 	ms.pendingBargeIn, ms.pendingBargeGen = true, ms.payloadGen
@@ -127,7 +129,9 @@ func TestNoiseThatStoppedTheReply(t *testing.T) {
 			now := time.Now()
 			stream.mu.Lock()
 			stream.lastUtt = &committedUtterance{}
-			stream.responseTrigger = c.trigger
+			if c.trigger == "resay" {
+				stream.echoLoop.resayGen = stream.payloadGen
+			}
 			stream.onset.at = now.Add(-500 * time.Millisecond)
 			gen := stream.payloadGen
 			stream.mu.Unlock()
@@ -161,12 +165,82 @@ func TestCheckInIsNotTheOpening(t *testing.T) {
 	defer stream.mu.Unlock()
 	stream.lastUtt, stream.carry = nil, nil
 	stream.onset.heardAtStart = 300 * time.Millisecond
-	stream.responseTrigger = "opening"
 	if !stream.overOpeningStartLocked() {
 		t.Fatal("the opening lost its guard")
 	}
-	stream.responseTrigger = "silence_timeout"
+	stream.checkInGen = stream.payloadGen
 	if stream.overOpeningStartLocked() {
 		t.Fatal("a check-in is guarded as the opening")
+	}
+}
+
+// threeSecondTTS makes three seconds of audio a sentence, as long as real check-ins: over a shorter one the word also
+// counts as said at the end of the reply.
+type threeSecondTTS struct{ fixedAudioTTS }
+
+func (threeSecondTTS) StreamSynthesize(ctx context.Context, text string, voice Voice, lang Language, onChunk func([]byte) error) error {
+	return onChunk(make([]byte, 96000))
+}
+
+// The whole path of a one-word answer to a check-in, as the VAD drives it: the end of the caller's speech clears
+// responseTrigger before the utterance is judged, which is why production ignored the word while a test that set the
+// trigger by hand passed (2026-12-21).
+func TestCheckInAnsweredThroughTheVAD(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		on      bool
+		phone   bool
+		earlier bool
+	}{
+		{"browser, nothing said before", true, false, false},
+		{"browser, mid-call", true, false, true},
+		{"phone, nothing said before", true, true, false},
+		{"phone, mid-call", true, true, true},
+		{"phone, off", false, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.SilenceTimeout, cfg.SpeculativeLLM = 0, false
+			cfg.FirstSpeaker, cfg.SampleRate, cfg.MinWordsToInterrupt = FirstSpeakerUser, 16000, 2
+			cfg.KeepShortBargeIns, cfg.AnswerShortReplies = true, c.on
+			orch := NewWithAllLayers(&MockSTTProvider{transcribeResult: "Dime"},
+				&sequencedLLM{responses: []string{"¿Sigue ahí conmigo?", "Perfecto, le cuento."}}, threeSecondTTS{}, nil, cfg, &NoOpLogger{})
+			ms := orch.NewManagedStream(context.Background(), NewConversationSession("checkin"))
+			t.Cleanup(ms.Close)
+			ms.SetPlaybackRate(16000)
+			if c.phone {
+				ms.SetTransportPausesOnBargeIn(true)
+			} else {
+				ms.SetTransportPlaysThroughBargeIn(true)
+			}
+			go func() {
+				for range ms.Events() {
+				}
+			}()
+			ms.session.AddMessage("assistant", "¿Hablo con el restaurante?")
+			if c.earlier {
+				ms.session.AddMessage("user", "Sí, dígame.")
+				ms.lastUtt = &committedUtterance{}
+			}
+			ms.runLLMAndTTS(ms.ctx, silenceTimeoutTrigger) // synthesis done, nearly three seconds of it still to play
+			time.Sleep(200 * time.Millisecond)
+			ms.mu.Lock()
+			ms.vadSpeaking = true
+			state := ms.state
+			ms.mu.Unlock()
+			ms.onVADStart(state)
+			time.Sleep(280 * time.Millisecond)
+			ms.mu.Lock()
+			ms.vadSpeaking = false
+			ms.userAudio = make([]byte, 16000*2*3/10)
+			state = ms.state
+			ms.mu.Unlock()
+			ms.onVADEnd(state)
+			time.Sleep(1800 * time.Millisecond) // before the check-in would have ended
+			user, replied := answered(ms)
+			if want := c.on; replied != want || (user == "Dime") != want {
+				t.Fatalf("answered = %v (last caller turn %q), want %v", replied, user, want)
+			}
+		})
 	}
 }

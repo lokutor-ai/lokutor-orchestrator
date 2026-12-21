@@ -41,7 +41,7 @@ func (ms *ManagedStream) overCheckIn() bool {
 	}
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	return ms.responseTrigger == responseTriggerFor(silenceTimeoutTrigger)
+	return ms.checkInGen > 0 && ms.checkInGen == ms.payloadGen
 }
 
 // answerShortReplyLater answers the words just kept (keepShortAside) if they came where a reply comes.
@@ -125,7 +125,7 @@ func (ms *ManagedStream) resumeOrSayTheRest(ctx context.Context) {
 	ms.mu.Lock()
 	gen, lost := ms.payloadGen, ""
 	if ms.answersShortReplies() && ms.pendingBargeIn && ms.pendingBargeGen == gen && !ms.vadSpeaking &&
-		ms.responseTrigger != "resay" && !ms.replyWillResumeLocked(now) {
+		ms.echoLoop.resayGen != gen && !ms.replyWillResumeLocked(now) {
 		lost = ms.lostReplyLocked(gen, now)
 	}
 	ms.mu.Unlock()

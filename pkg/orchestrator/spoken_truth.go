@@ -472,7 +472,7 @@ func openingGuard() time.Duration {
 // after it begins, so this includes speech begun just before the opening's first audio: a word in the room cut the
 // greeting that way (2026-11-24, the owner's recorded call: heard_ms 0). The owner's go, 2026-11-24.
 func (ms *ManagedStream) overOpeningStartLocked() bool {
-	if ms.answersShortReplies() && ms.responseTrigger == responseTriggerFor(silenceTimeoutTrigger) {
+	if ms.answersShortReplies() && ms.checkInGen > 0 && ms.checkInGen == ms.payloadGen {
 		return false // a check-in is not the opening, and its answer is short (short_replies.go)
 	}
 	return ms.playsThroughBargeIn && ms.lastUtt == nil && ms.carry == nil && ms.onset.gen == ms.payloadGen &&
