@@ -125,7 +125,7 @@ func (ms *ManagedStream) resumeOrSayTheRest(ctx context.Context) {
 	ms.mu.Lock()
 	gen, lost := ms.payloadGen, ""
 	if ms.answersShortReplies() && ms.pendingBargeIn && ms.pendingBargeGen == gen && !ms.vadSpeaking &&
-		ms.echoLoop.resayGen != gen && !ms.replyWillResumeLocked(now) {
+		(gen == 0 || ms.echoLoop.resayGen != gen) && !ms.replyWillResumeLocked(now) {
 		lost = ms.lostReplyLocked(gen, now)
 	}
 	ms.mu.Unlock()

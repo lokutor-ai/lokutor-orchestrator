@@ -119,6 +119,7 @@ func TestNoiseThatStoppedTheReply(t *testing.T) {
 		{"says the rest", true, "", true},
 		{"off", false, "", false},
 		{"only once", true, "resay", false},
+		{"the greeting, reply 0", true, "greeting", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			stream := playThroughStream(t)
@@ -133,6 +134,9 @@ func TestNoiseThatStoppedTheReply(t *testing.T) {
 				stream.echoLoop.resayGen = stream.payloadGen
 			}
 			stream.onset.at = now.Add(-500 * time.Millisecond)
+			if c.trigger == "greeting" {
+				stream.payloadGen, stream.pendingBargeGen, stream.onset.gen, stream.playout.gen = 0, 0, 0, 0
+			}
 			gen := stream.payloadGen
 			stream.mu.Unlock()
 			stream.stopPlayThroughIfDue(now)
