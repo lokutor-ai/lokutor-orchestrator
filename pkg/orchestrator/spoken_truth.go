@@ -764,6 +764,29 @@ func (ms *ManagedStream) applySpokenTruthToContext(gen int, tr TruncatedResponse
 			"gen", gen, "full_len", before, "spoken_len", len(spoken), "heard_ms", tr.HeardMs)
 		return
 	}
+	// No reply after the caller's last turn. A reply that was already recorded (tr.Emitted) is then the one before
+	// that turn: the caller answered it, and spoke again before the answer to that had a generation of its own, so the
+	// interruption was settled against the reply they had heard to the end. It is in context already and is corrected
+	// where it stands. Added again it was the agent's whole reply twice, around the caller's short answer, in the
+	// model's memory and in the stored transcript (4 of 210 calls, 2026-12-04 to 12-18: an opening and a goodbye
+	// that read as said twice word for word and were said once).
+	if tr.Emitted && lastUser >= 0 {
+		for i := lastUser - 1; i >= 0; i-- {
+			if s.Context[i].Role != "assistant" || s.Context[i].ToolCalls != nil {
+				continue
+			}
+			if !sameWords(s.Context[i].Content, tr.Full) {
+				break // the reply before the caller's turn is another one: this one is not in context
+			}
+			if spoken != "" {
+				s.Context[i].Content = spoken
+			}
+			s.mu.Unlock()
+			ms.logger.Info("Spoken truth: the reply was recorded before the caller's last turn, nothing added",
+				"gen", gen, "spoken_len", len(spoken), "heard_ms", tr.HeardMs)
+			return
+		}
+	}
 	s.mu.Unlock()
 	if spoken != "" {
 		s.AddMessage("assistant", spoken)

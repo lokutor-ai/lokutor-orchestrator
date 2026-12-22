@@ -61,6 +61,33 @@ func silenceCheckInInstruction(timeout time.Duration) string {
 		"there or would like anything else.]", secs)
 }
 
+// silenceCheckInAgainInstruction is the note of a check-in that follows one nobody answered.
+//
+// The second check-in used to be asked with the first note again, the first check-in now the last thing in the
+// conversation. Phone calls of 2026-12-21 (an agent set to check in twice, four seconds apart): the model asked the same
+// question again in the same words, and once answered it as if the caller had asked. In 114 real calls of 2026-12 the
+// question appears 48 times in 34. So the model is told what happened: it asked, nobody answered, the question is its
+// own, and what it says now is to be said another way. Against the production model on an invented call, 20 requests
+// each: with the first note again the second check-in was the same question 19 times in 20 (the third 6 in 20); with
+// this note 0 in 20 and 0 in 20, and never a question.
+func silenceCheckInAgainInstruction(timeout time.Duration, asked int) string {
+	secs := int(timeout.Round(time.Second) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	times := "once"
+	if asked == 2 {
+		times = "twice"
+	} else if asked > 2 {
+		times = fmt.Sprintf("%d times", asked)
+	}
+	return fmt.Sprintf("[Note from the system, not words the caller said: you have already asked %s whether they are "+
+		"still there, and nobody has answered: the line has been silent for another %d seconds. That question was "+
+		"yours, so do not answer it. Do not ask it again in the same words, and do not repeat, rephrase or add to "+
+		"anything you said before it. In one short sentence, worded differently from your last one, say that you "+
+		"cannot hear them and that you are still on the line.]", times, secs)
+}
+
 // SilenceCheckInNote is what the model is told when the caller has said nothing for timeout (for hosts that play a call in
 // text).
 func SilenceCheckInNote(timeout time.Duration) string { return silenceCheckInInstruction(timeout) }
@@ -120,7 +147,14 @@ func (ms *ManagedStream) llmMessagesBare(transcript string) []Message {
 		if ms.orch != nil && ms.orch.conf().SilenceTimeout > 0 {
 			timeout = ms.orch.conf().SilenceTimeout
 		}
-		msgs = append(msgs, Message{Role: "user", Content: silenceCheckInInstruction(timeout)})
+		ms.mu.Lock()
+		asked := ms.checkInsUnanswered - 1 // this one is counted already (runLLMAndTTS)
+		ms.mu.Unlock()
+		note := silenceCheckInInstruction(timeout)
+		if asked > 0 {
+			note = silenceCheckInAgainInstruction(timeout, asked)
+		}
+		msgs = append(msgs, Message{Role: "user", Content: note})
 	}
 	return msgs
 }

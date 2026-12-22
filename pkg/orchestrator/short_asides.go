@@ -24,9 +24,11 @@ func (ms *ManagedStream) keepShortAside(words string) {
 	}
 	ms.mu.Lock()
 	if isLikelyEcho(words, ms.lastResponseText) { // the agent's own words coming back, not the caller's
+		ms.silenceStretchGoesOnLocked()
 		ms.mu.Unlock()
 		return
 	}
+	ms.silenceBefore = nil // the caller spoke: a silence after this is a new one
 	ms.shortAsides = append(ms.shortAsides, words)
 	if n := len(ms.shortAsides); n > maxShortAsides {
 		ms.shortAsides = ms.shortAsides[n-maxShortAsides:]

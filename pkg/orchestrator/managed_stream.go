@@ -376,6 +376,12 @@ type ManagedStream struct {
 	// last of them went unanswered (Config.SilenceCheckIns, Config.OnSilence). Cleared with silenceNudgeSent.
 	silenceCheckIns int
 	silenceEnded    bool
+	// silenceBefore is that state as it stood when a sound began that has not yet been taken as the caller speaking
+	// (silence_stretch.go); checkInsUnanswered counts the check-ins since the caller's last turn; callClosing says the
+	// host is ending the call, so nobody is checked on any more (Closing).
+	silenceBefore      *silenceStretch
+	checkInsUnanswered int
+	callClosing        bool
 
 	// listening is what the host has the stream wait for (Listen, listening.go); listeningGen the generation it was set in.
 	listening    *Listening
@@ -1376,8 +1382,7 @@ func resampleTo16k(audio []byte, inputSampleRate int) []byte {
 
 func (ms *ManagedStream) onVADStart(prevState StreamState) {
 	ms.mu.Lock()
-	ms.silenceNudgeSent = false
-	ms.silenceCheckIns, ms.silenceEnded = 0, false
+	ms.silenceStretchPausedLocked()
 	ms.mu.Unlock()
 	ms.specTriggeredForRun = false
 	ms.lastRawEnergyAt = time.Time{}
@@ -2195,6 +2200,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		ms.logger.Info("Utterance discarded as noise, resuming bot",
 			"transcript", ContentForLog(result.Text), "no_speech_prob", result.NoSpeechProb,
 			"audio_duration_ms", duration.Milliseconds())
+		ms.silenceStretchGoesOn()
 		// resolvePendingBargeIn emits BotResumed itself now, with the actual
 		// resulting status -- a second nil-payload emission here would just be
 		// a redundant, less-informative duplicate.
@@ -2224,6 +2230,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		ms.logger.Info("Utterance discarded as noise, resuming bot",
 			"transcript", ContentForLog(result.Text), "reason", "recogniser_filler", "over_agent", overAgent,
 			"no_speech_prob", result.NoSpeechProb, "audio_duration_ms", duration.Milliseconds())
+		ms.silenceStretchGoesOn()
 		ms.resumeOrSayTheRest(ctx)
 		return
 	case fillerAskRepeat:
@@ -2277,6 +2284,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 		}
 		ms.logger.Info("Utterance discarded: empty transcript, resuming bot",
 			"no_speech_prob", result.NoSpeechProb, "audio_duration_ms", duration.Milliseconds())
+		ms.silenceStretchGoesOn()
 		ms.resolvePendingBargeInFor(true)
 		return
 	}
@@ -2882,8 +2890,13 @@ func (ms *ManagedStream) runLLMAndTTS(ctx context.Context, transcript string) {
 	ms.payloadGen++
 	gen := ms.payloadGen
 	ms.responseTrigger = responseTriggerFor(transcript)
-	if transcript == silenceTimeoutTrigger {
+	switch {
+	case transcript == silenceTimeoutTrigger:
 		ms.checkInGen = gen
+		ms.checkInsUnanswered++
+	case ms.responseTrigger == "": // the caller's turn: whatever was asked into the silence has its answer
+		ms.checkInsUnanswered = 0
+		ms.silenceBefore = nil
 	}
 	// Only a caller's turn has an sttEnd of its own to measure from. For a bot-initiated response
 	// sttEndTime belongs to the previous caller turn, and the span to it is how long the caller has
@@ -4213,6 +4226,9 @@ func (ms *ManagedStream) monitorInactivity() {
 			if ms.held.Load() { // on hold: nobody is expected to speak, and the hold's end restarts the clock
 				continue
 			}
+			if ms.closing() { // the goodbye has been said, or is being said: nobody is asked whether they are still there
+				continue
+			}
 
 			if playingUntil.After(time.Now()) {
 				continue // the agent is still being heard: nobody is silent yet
@@ -4252,6 +4268,10 @@ func (ms *ManagedStream) monitorInactivity() {
 						// followed by real silence.
 						if recoverable && !ms.vadSpeaking && ms.silenceNudgeSent && ms.silenceCheckIns < checkIns {
 							ms.silenceNudgeSent = false // asked to check in more than once
+						}
+						if ms.callClosing { // the host began to end the call between the tick and here
+							ms.mu.Unlock()
+							return
 						}
 						if !recoverable || ms.vadSpeaking || ms.silenceNudgeSent {
 							ended := recoverable && !ms.vadSpeaking && onSilence != nil && !ms.silenceEnded

@@ -20,6 +20,7 @@ func (ms *ManagedStream) Farewell(note string, wait time.Duration) <-chan struct
 	}
 	ms.mu.Lock()
 	ms.farewellNote = note
+	ms.callClosing = true // a goodbye is not followed by "are you still there?"
 	ms.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
