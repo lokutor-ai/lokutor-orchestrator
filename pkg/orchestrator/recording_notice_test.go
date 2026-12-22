@@ -356,14 +356,18 @@ func TestRecordingNoticeEchoIsNotACallerTurn(t *testing.T) {
 			t.Fatalf("the opening was not said after the notice\n%s", log.dump())
 		}
 	}
-	stream.mu.Lock()
+	// The synthesis call is counted before its first audio is written to the playout, so wait for that (on a busy
+	// machine the read came first and found no interval: a failure of the test, not of the stream).
 	var openingAt time.Time
-	for i := range stream.playout.segs {
-		if seg := &stream.playout.segs[i]; !stream.isNoticeSegmentLocked(stream.playout.gen, seg) && len(seg.intervals) > 0 {
-			openingAt = seg.intervals[0].start
+	for deadline := time.Now().Add(2 * time.Second); openingAt.IsZero() && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		stream.mu.Lock()
+		for i := range stream.playout.segs {
+			if seg := &stream.playout.segs[i]; !stream.isNoticeSegmentLocked(stream.playout.gen, seg) && len(seg.intervals) > 0 {
+				openingAt = seg.intervals[0].start
+			}
 		}
+		stream.mu.Unlock()
 	}
-	stream.mu.Unlock()
 	if openingAt.IsZero() || openingAt.Before(start.Add(3*time.Second-30*time.Millisecond)) {
 		t.Fatalf("the opening plays from %v after the notice began, which lasts 3 s\n%s", openingAt.Sub(start), log.dump())
 	}
