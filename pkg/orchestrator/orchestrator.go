@@ -454,7 +454,7 @@ func (o *Orchestrator) NewSessionWithDefaults(userID string) *ConversationSessio
 	}
 	session.CurrentVoice = o.conf().VoiceStyle
 	session.CurrentLanguage = o.conf().Language
-	session.speaking = speakingRulesFor(o.conf().SpeakingRulesV2, o.conf().SpeakingRulesV3)
+	session.speaking = speakingRulesFor(o.conf().SpeakingRulesV2, o.conf().SpeakingRulesV3, o.conf().SpeakingRulesV4)
 	if o.conf().DictatedFigures {
 		session.speaking |= rulesFigures // spoken_figures.go
 	}
@@ -615,17 +615,21 @@ func composeSystemPrompt(basePrompt string, lang Language, mem, callerRecord str
 }
 
 // speakingRules is which "# How you speak" a session renders: the first (speaking.go), the second (Config.SpeakingRulesV2,
-// speaking_v2.go) or the third (Config.SpeakingRulesV3, speaking_v3.go, Spanish; the second for other languages).
+// speaking_v2.go), the third (Config.SpeakingRulesV3, speaking_v3.go, Spanish; the second for other languages) or the
+// fourth (Config.SpeakingRulesV4, speaking_v4.go, every language), which wins over both.
 type speakingRules uint8
 
 const (
 	rulesV1 speakingRules = iota
 	rulesV2
 	rulesV3
+	rulesV4
 )
 
-func speakingRulesFor(v2, v3 bool) speakingRules {
+func speakingRulesFor(v2, v3, v4 bool) speakingRules {
 	switch {
+	case v4:
+		return rulesV4
 	case v3:
 		return rulesV3
 	case v2:
@@ -635,6 +639,9 @@ func speakingRulesFor(v2, v3 bool) speakingRules {
 }
 
 func (r speakingRules) section(langName string) string {
+	if r == rulesV4 {
+		return speakingSectionV4(langName)
+	}
 	if r == rulesV3 {
 		return speakingSectionV3(langName)
 	}

@@ -433,6 +433,10 @@ type Config struct {
 	// sentences (no words cut and restarted since 2026-12-22). It wins over SpeakingRulesV2; other languages get the second section.
 	SpeakingRulesV3 bool
 
+	// SpeakingRulesV4 gives every call the fourth "# How you speak" (speaking_v4.go): a turn of one breath, one flowing
+	// sentence instead of several short written ones, the answer first with no stock opener. It wins over the second and third.
+	SpeakingRulesV4 bool
+
 	// PinnedLanguageNote puts a short note after the caller's words in every reply request of a call whose language is
 	// pinned: "(Reply in English, with only the words the caller hears.)" (language_note.go). Off: requests as before.
 	PinnedLanguageNote bool
@@ -811,7 +815,7 @@ type ConversationSession struct {
 	// word you produce must be in English", "answer it in English". Faced with 8-to-1 the model
 	// drifted to English mid-call, on Spanish calls, which is exactly what callers reported.
 	basePrompt string
-	// speaking is Config.SpeakingRulesV2/V3 when the session was made (NewSessionWithDefaults): which "# How you speak"
+	// speaking is Config.SpeakingRulesV2/V3/V4 when the session was made (NewSessionWithDefaults): which "# How you speak"
 	// every rendering of this session's system prompt uses.
 	speaking speakingRules
 	// languageNote is Config.PinnedLanguageNote when the session was made (NewSessionWithDefaults): ReplyNotes.

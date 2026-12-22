@@ -83,7 +83,7 @@ func TestSpeakingRulesV3SpanishOnly(t *testing.T) {
 	if en != composeSystemPromptRules("persona", "en", "", "", rulesV2) {
 		t.Fatal("English call on v3 must render the second section")
 	}
-	if speakingRulesFor(true, true) != rulesV3 || speakingRulesFor(true, false) != rulesV2 || speakingRulesFor(false, false) != rulesV1 {
+	if speakingRulesFor(true, true, false) != rulesV3 || speakingRulesFor(true, false, false) != rulesV2 || speakingRulesFor(false, false, false) != rulesV1 || speakingRulesFor(true, true, true) != rulesV4 {
 		t.Fatal("speakingRulesFor")
 	}
 }

@@ -148,8 +148,8 @@ func TestNotHeardFallsBackToTheFixedLine(t *testing.T) {
 // broken, and none shows a sentence for asking again: the one the first rules showed was the one every agent said.
 func TestEveryPromptCarriesTheUnclearSpeechRule(t *testing.T) {
 	for _, lang := range []Language{LanguageEn, "es", "es-MX", "ca", "gl", "eu", "pt", "fr", "it", "de", "nl", "pl", "ro", "ru", ""} {
-		for _, rules := range []struct{ v2, v3 bool }{{false, false}, {true, false}, {false, true}} {
-			prompt := composeSystemPromptRules("You are Ana.", lang, "", "", speakingRulesFor(rules.v2, rules.v3))
+		for _, rules := range []struct{ v2, v3, v4 bool }{{false, false, false}, {true, false, false}, {false, true, false}, {true, false, true}} {
+			prompt := composeSystemPromptRules("You are Ana.", lang, "", "", speakingRulesFor(rules.v2, rules.v3, rules.v4))
 			if strings.Count(prompt, unclearSpeechRule) != 1 {
 				t.Errorf("lang %q rules %+v: the prompt carries the rule %d times", lang, rules, strings.Count(prompt, unclearSpeechRule))
 			}
