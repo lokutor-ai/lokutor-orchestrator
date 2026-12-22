@@ -382,6 +382,9 @@ type replyRecord struct {
 func (ms *ManagedStream) beginSegmentLocked(gen int, text string) {
 	ms.segSeq++
 	ms.curSeg = segmentRef{gen: gen, id: ms.segSeq, text: text}
+	if ms.notice.pending && ms.notice.gen == gen {
+		ms.notice.segID, ms.notice.pending = ms.segSeq, false
+	}
 	if ms.echoReplyGen != gen {
 		ms.echoReplyGen, ms.echoReplyText = gen, ""
 	}
@@ -670,7 +673,7 @@ func (ms *ManagedStream) spokenTruthLocked(now time.Time) (tr TruncatedResponse,
 	switch {
 	case ms.mergeOnConfirm:
 		tr.Spoken = ""
-	case complete && emitted && sameWords(text, tr.Full):
+	case complete && emitted && (sameWords(text, tr.Full) || sameWords(ms.withoutNoticeLocked(gen, text), tr.Full)):
 		tr.Spoken = strings.TrimSpace(tr.Full)
 	default:
 		tr.Spoken = withInterruptionMark(text)
@@ -1181,21 +1184,28 @@ func (ms *ManagedStream) replyResumableLocked(now time.Time) bool {
 // reply sent to the transcript, or else what began synthesis, says what they were). "" when they heard
 // it all.
 func (ms *ManagedStream) lostReplyLocked(gen int, now time.Time) string {
-	var sent []string
+	var sent, all []string // all: every segment's text; sent: the same without the recording notice
 	first := 0
 	heardWords := 0
 	if ms.playout.gen == gen {
 		first = ms.playout.firstUnheard(now)
-		for _, s := range ms.playout.segs {
-			sent = append(sent, strings.TrimSpace(s.text))
+		for i := range ms.playout.segs {
+			t := strings.TrimSpace(ms.playout.segs[i].text)
+			all = append(all, t)
+			if ms.isNoticeSegmentLocked(gen, &ms.playout.segs[i]) {
+				// The recording notice is never said again from here: it keeps its own account and comes back
+				// whole, once, at the head of the agent's next reply (recording_notice.go).
+				t = ""
+			}
+			sent = append(sent, t)
 		}
-		if first < len(ms.playout.segs) {
+		if first < len(ms.playout.segs) && !ms.isNoticeSegmentLocked(gen, &ms.playout.segs[first]) {
 			heardWords = ms.playout.segs[first].heardWords(now)
 			// What the caller heard when the transport was told to stop (the same words spoken truth recorded):
 			// the timeline itself is cut back to the onset once the barge-in settles.
 			if ms.onset.gen == gen && ms.onset.stopped {
 				before := 0
-				for _, t := range sent[:first] {
+				for _, t := range all[:first] {
 					before += len(strings.Fields(t))
 				}
 				if n := len(strings.Fields(ms.onset.text)) - before; n > heardWords {
@@ -1222,6 +1232,7 @@ func (ms *ManagedStream) lostReplyLocked(gen int, now time.Time) string {
 		whole = ms.lastReply.text
 	case ms.echoReplyGen == gen:
 		whole = ms.echoReplyText
+		sentWords = strings.Fields(strings.Join(all, " ")) // which holds the notice too
 	}
 	if w := strings.Fields(whole); len(w) > len(sentWords) &&
 		sameWords(strings.Join(w[:len(sentWords)], " "), strings.Join(sentWords, " ")) {

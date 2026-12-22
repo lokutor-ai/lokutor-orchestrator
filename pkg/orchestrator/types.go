@@ -293,13 +293,10 @@ func openingInstructionFor(instr string, lang Language) string {
 func resolveOpening(cfg Config) (verbatim string, instruction string) {
 	// A recording notice is a legal disclosure, so it is never left to the
 	// model: it is spoken verbatim, before anything else, whatever the agent's
-	// prompt says. Folding it into a verbatim opening keeps it to one TTS turn;
-	// the LLM-opening path speaks it separately (see managed_stream).
-	notice := strings.TrimSpace(cfg.RecordingNotice)
+	// prompt says. It is not part of this text: the stream says it as a segment
+	// of its own at the head of whatever the agent says first, and keeps its own
+	// account of whether it was heard (recording_notice.go).
 	if msg := strings.TrimSpace(cfg.OpeningMessage); msg != "" {
-		if notice != "" {
-			return notice + " " + msg, ""
-		}
 		return msg, ""
 	}
 	instr := strings.TrimSpace(cfg.OpeningInstruction)

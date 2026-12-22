@@ -27,6 +27,8 @@ func responseTriggerFor(transcript string) string {
 		return "farewell"
 	case hostNoteTrigger:
 		return "host_note"
+	case notHeardTrigger:
+		return "not_heard"
 	}
 	return ""
 }
@@ -142,6 +144,9 @@ func (ms *ManagedStream) llmMessagesBare(transcript string) []Message {
 		}
 		return append(msgs, Message{Role: "user", Content: instruction})
 	}
+	if transcript == notHeardTrigger {
+		return append(msgs, Message{Role: "user", Content: ms.notHeardNote()})
+	}
 	if transcript == silenceTimeoutTrigger && !callerAwaitingReply(msgs) {
 		timeout := 10 * time.Second
 		if ms.orch != nil && ms.orch.conf().SilenceTimeout > 0 {
@@ -218,6 +223,9 @@ func (ms *ManagedStream) toolsOffered(transcript string) []Tool {
 		return nil
 	}
 	if transcript == farewellTrigger { // a goodbye, and nothing else: the host hangs up itself
+		return nil
+	}
+	if transcript == notHeardTrigger { // nothing was said that could be acted on
 		return nil
 	}
 	return ms.session.GetTools()

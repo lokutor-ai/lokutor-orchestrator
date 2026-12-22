@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // The bug this guards: an outbound agent opened by asking the person it had
@@ -209,7 +210,10 @@ func TestHoldIsShorterThanTheMidThoughtWait(t *testing.T) {
 func TestRecordingNoticeAlwaysLeadsTheOpening(t *testing.T) {
 	const notice = "This call is recorded."
 
-	t.Run("prepended to a verbatim opening", func(t *testing.T) {
+	t.Run("said before a verbatim opening, as a text of its own", func(t *testing.T) {
+		// resolveOpening no longer folds the two into one text: the stream says the notice as a segment of its own
+		// at the head of whatever the agent says first, so it can tell whether the notice itself was heard
+		// (recording_notice.go).
 		verbatim, instr := resolveOpening(Config{
 			RecordingNotice: notice,
 			OpeningMessage:  "Hi, this is Nova from Acme.",
@@ -217,11 +221,17 @@ func TestRecordingNoticeAlwaysLeadsTheOpening(t *testing.T) {
 		if instr != "" {
 			t.Fatalf("expected a verbatim opening, got instruction %q", instr)
 		}
-		if !strings.HasPrefix(verbatim, notice) {
-			t.Errorf("notice must come first, got %q", verbatim)
+		if verbatim != "Hi, this is Nova from Acme." {
+			t.Errorf("the configured opening must survive as it is, got %q", verbatim)
 		}
-		if !strings.Contains(verbatim, "Hi, this is Nova from Acme.") {
-			t.Errorf("the configured opening must survive, got %q", verbatim)
+		tts := &saidTTS{audioMs: 100}
+		stream, _ := recordedCall(t, &NoOpLogger{}, &chunkedLLM{}, tts, nil, func(c *Config) {
+			c.RecordingNotice, c.OpeningMessage = notice, "Hi, this is Nova from Acme."
+		})
+		stream.NotifyTransportReady()
+		waitUntil(t, "the opening", 2*time.Second, func() bool { return len(tts.said()) == 2 })
+		if said := tts.said(); said[0] != notice || said[1] != "Hi, this is Nova from Acme." {
+			t.Errorf("notice must come first, got %q", said)
 		}
 	})
 

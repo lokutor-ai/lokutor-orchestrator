@@ -383,6 +383,19 @@ type ManagedStream struct {
 	checkInsUnanswered int
 	callClosing        bool
 
+	// What the agent has said, in this call, each time the caller spoke and no words of it arrived (not_heard.go):
+	// notHeardSaid its own lines, oldest first; notHeardInRow how many of them since a turn of the caller's was last
+	// understood; notHeardFor how long the caller spoke the time being asked about now.
+	notHeardSaid  []string
+	notHeardInRow int
+	notHeardFor   time.Duration
+
+	// notice is the recording notice's own account (recording_notice.go). playoutStoppedGen is the newest generation
+	// whose audio an interruption stopped: audio of an older generation than the current one, not stopped, is still
+	// playing while the timeline says so (takeFloor).
+	notice            recordingNotice
+	playoutStoppedGen int
+
 	// listening is what the host has the stream wait for (Listen, listening.go); listeningGen the generation it was set in.
 	listening    *Listening
 	listeningGen int
@@ -582,21 +595,22 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 		session.mu.Unlock()
 	}
 	ms := &ManagedStream{
-		orch:            o,
-		session:         session,
-		lastReply:       replyRecord{gen: -1},
-		truthAppliedGen: -1,
-		ctx:             mCtx,
-		cancel:          mCancel,
-		events:          make(chan OrchestratorEvent, 1024),
-		cmdChan:         make(chan []byte, 512),
-		interruptChan:   make(chan struct{}, 1),
-		transportReady:  make(chan struct{}),
-		vad:             streamVAD,
-		playbackRate:    44100,
-		inputSampleRate: cfg.SampleRate,
-		turnComp:        NewTurnCompletionAnalyzer(),
-		userProfile:     prosody.NewUserSpeechProfile(),
+		orch:              o,
+		session:           session,
+		lastReply:         replyRecord{gen: -1},
+		truthAppliedGen:   -1,
+		playoutStoppedGen: -1,
+		ctx:               mCtx,
+		cancel:            mCancel,
+		events:            make(chan OrchestratorEvent, 1024),
+		cmdChan:           make(chan []byte, 512),
+		interruptChan:     make(chan struct{}, 1),
+		transportReady:    make(chan struct{}),
+		vad:               streamVAD,
+		playbackRate:      44100,
+		inputSampleRate:   cfg.SampleRate,
+		turnComp:          NewTurnCompletionAnalyzer(),
+		userProfile:       prosody.NewUserSpeechProfile(),
 		prosody: func() *prosody.AdaptiveProcessor {
 			c := prosody.DefaultConfig()
 			c.ThinkerMode = true
@@ -682,6 +696,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 		}
 	}
 
+	ms.armRecordingNotice()
 	go ms.audioProcessor()
 	go ms.monitorInactivity()
 
@@ -707,9 +722,10 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 				defer ms.mu.Unlock()
 				return ms.realUtteranceStarted
 			}
-			if wait := o.conf().OpeningWait; wait > 0 && strings.TrimSpace(o.conf().RecordingNotice) == "" {
+			if wait := o.conf().OpeningWait; wait > 0 {
 				// The person who picked up speaks first (opening_wait.go): their words are the first turn, and the opening is
-				// only said when they say nothing.
+				// only said when they say nothing. A recorded call waits as any other (it used to speak at once, over
+				// their "hello?"): the notice is the head of whatever the agent says first (recording_notice.go).
 				if ms.waitForFirstWords(wait) {
 					return
 				}
@@ -731,35 +747,41 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 				ms.state = StateSpeaking
 				gen := ms.payloadGen
 				ms.mu.Unlock()
-				ms.session.AddMessage("assistant", msg)
+				// The recording notice comes first, as a segment of its own (speakText says it: recording_notice.go).
+				if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" {
+					ms.session.AddMessage("assistant", notice+" "+msg)
+				} else {
+					ms.session.AddMessage("assistant", msg)
+				}
 				ms.speakText(ms.ctx, msg, gen)
 				return
 			}
 
-			// No verbatim opening, so the recording notice (if any) is spoken
-			// on its own before the model takes its first turn. It still has to
-			// come first: the disclosure is only worth anything if it precedes
-			// the conversation it is disclosing.
-			if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" {
-				if realTurn() {
-					return
-				}
-				ms.mu.Lock()
-				ms.state = StateSpeaking
-				gen := ms.payloadGen
-				ms.mu.Unlock()
-				ms.session.AddMessage("assistant", notice)
-				ms.speakText(ms.ctx, notice, gen)
-			}
-
+			// No verbatim opening: the model makes it. The recording notice (if any) is the head of that reply's own
+			// generation, said before the model is asked so it plays while the opening is made (runLLMAndTTS). It was
+			// generation 0 with the opening generation 1: the opening's generation was then current while the notice
+			// was still playing, and nothing that checks speech over a reply looked at the notice (recording_notice.go).
 			if realTurn() {
 				return
+			}
+			if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" {
+				ms.session.AddMessage("assistant", notice)
 			}
 			ms.session.mu.RLock()
 			lang := ms.session.CurrentLanguage
 			ms.session.mu.RUnlock()
 			ms.session.AddMessage("user", openingInstructionFor(instr, lang))
 			ms.runLLMAndTTS(ms.ctx, "")
+			// On a recorded call the opening is made while the notice plays, seconds in which any sound on the line
+			// cancels it. When that sound was not the caller, it is made again (recording_notice.go).
+			for remake := 1; strings.TrimSpace(o.conf().RecordingNotice) != "" && ms.openingLostToNothing(); remake++ {
+				if remake > openingRemakes {
+					ms.logger.Warn("Opening not said: cancelled by sounds that were not the caller, and not made again", "remakes", openingRemakes)
+					break
+				}
+				ms.logger.Info("Opening cancelled by a sound that was not the caller: making it again", "remake", remake)
+				ms.runLLMAndTTS(ms.ctx, "")
+			}
 		}()
 	}
 
@@ -1498,7 +1520,16 @@ func (ms *ManagedStream) takeFloor(prevState StreamState) {
 		// settled now.
 		now := time.Now()
 		ms.mu.Lock()
-		overPlayout := ms.playout.gen == ms.payloadGen && ms.playout.end.After(now)
+		// An older generation's audio can still be playing when the current one has sent none: a reply made and
+		// discarded while the one before it played out. It is the agent's voice all the same, so speech over it is
+		// held to the same checks (it used to be taken as the caller's with none: a notice's own echo was answered
+		// as a turn, 2026-12-18). Not audio an interruption already stopped: its timeline is not always cut.
+		olderPlaying := ms.playout.gen < ms.payloadGen && ms.playout.gen > ms.playoutStoppedGen
+		overPlayout := (ms.playout.gen == ms.payloadGen || olderPlaying) && ms.playout.end.After(now)
+		if overPlayout && olderPlaying {
+			ms.logger.Info("Speech over an earlier reply still playing: held to the barge-in checks",
+				"playing_gen", ms.playout.gen, "gen", ms.payloadGen, "left_ms", ms.playout.end.Sub(now).Milliseconds())
+		}
 		tentative := ms.pausesOnBargeIn || ms.playsThroughBargeIn || ms.ducksOnBargeIn
 		if overPlayout && tentative {
 			ms.pendingBargeIn = true
@@ -2236,11 +2267,8 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 	case fillerAskRepeat:
 		ms.logger.Warn("Recogniser returned an English filler for the caller's turn in another language — asking the caller to repeat",
 			"transcript", ContentForLog(result.Text), "audio_duration_ms", duration.Milliseconds())
-		ms.mu.Lock()
-		ms.payloadGen++
-		gen := ms.payloadGen
-		ms.mu.Unlock()
-		ms.speakResponse(ctx, notHeardPrompt(lang), gen)
+		ms.confirmBargeInIfPending()
+		ms.askToSayAgain(ctx, duration, "recogniser_filler")
 		return
 	}
 
@@ -2275,11 +2303,7 @@ func (ms *ManagedStream) processUtterance(audioData []byte, duration time.Durati
 				"no_speech_prob", result.NoSpeechProb, "audio_duration_ms", duration.Milliseconds())
 			// Over a reply that will not resume: the barge-in is real, settled as any other before the agent speaks.
 			ms.confirmBargeInIfPending()
-			ms.mu.Lock()
-			ms.payloadGen++
-			gen := ms.payloadGen
-			ms.mu.Unlock()
-			ms.speakResponse(ctx, notHeardPrompt(ms.session.GetCurrentLanguage()), gen)
+			ms.askToSayAgain(ctx, duration, "empty_transcript")
 			return
 		}
 		ms.logger.Info("Utterance discarded: empty transcript, resuming bot",
@@ -2897,6 +2921,7 @@ func (ms *ManagedStream) runLLMAndTTS(ctx context.Context, transcript string) {
 	case ms.responseTrigger == "": // the caller's turn: whatever was asked into the silence has its answer
 		ms.checkInsUnanswered = 0
 		ms.silenceBefore = nil
+		ms.notHeardInRow = 0 // and their words arrived: the next time they do not is a first time in a row again
 	}
 	// Only a caller's turn has an sttEnd of its own to measure from. For a bot-initiated response
 	// sttEndTime belongs to the previous caller turn, and the span to it is how long the caller has
@@ -2908,6 +2933,10 @@ func (ms *ManagedStream) runLLMAndTTS(ctx context.Context, transcript string) {
 	ms.mu.Unlock()
 
 	defer rCancel()
+
+	// A recording notice still owed is the head of this reply, said now so that it plays while the model writes the
+	// rest (recording_notice.go).
+	ms.speakRecordingNoticeIfDue(rCtx, gen)
 
 	// BotThinking is NOT emitted here even though gen is already known — see the comment on the
 	// emission inside speakText's discard check for why: this generation may still be thrown away
@@ -3055,6 +3084,14 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 	// Measured from the interrupt itself, not from now — the STT+LLM work
 	// already done to get here usually covers most or all of this window,
 	// so this rarely adds its configured value in full on top.
+	// A recording notice from an earlier generation that is still playing, uncut, plays out first (recording_notice.go).
+	ms.waitForRecordingNotice(ctx, gen)
+	if ctx.Err() != nil {
+		ms.logger.Info("Not speaking: pipeline context cancelled while the recording notice played out",
+			"gen", gen, "text_len", len(text))
+		return
+	}
+
 	backoff := ms.orch.conf().PostInterruptBackoff
 	ms.mu.Lock()
 	sinceInterrupt := time.Since(ms.interruptedAt)
@@ -3080,6 +3117,17 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 	ms.mu.Lock()
 	userTalking := ms.vadSpeaking
 	ms.mu.Unlock()
+	if userTalking && ms.holdBehindRecordingNotice(ctx, gen) {
+		// The reply waited behind its recording notice while there was sound on the line (recording_notice.go).
+		if ctx.Err() != nil {
+			ms.logger.Info("Not speaking: pipeline context cancelled while the reply waited behind the recording notice",
+				"gen", gen, "text_len", len(text))
+			return
+		}
+		ms.mu.Lock()
+		userTalking = ms.vadSpeaking
+		ms.mu.Unlock()
+	}
 	if userTalking {
 		// Charge the abandoned work to discarded_ms rather than letting it swell
 		// unaccounted_ms on whichever turn eventually plays. This is what made
@@ -3098,6 +3146,15 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 		ms.mu.Unlock()
 		ms.logger.Info("Discarding generated response: caller started speaking again before playback began",
 			"gen", gen, "text_len", len(text), "discarded_ms_total", discarded)
+		return
+	}
+
+	// Whatever the agent says first begins with the recording notice, and so does the reply after a notice that was
+	// cut (recording_notice.go). A no-op for the notice's own call here: its generation is already saying it.
+	ms.speakRecordingNoticeIfDue(ctx, gen)
+	if ctx.Err() != nil {
+		ms.logger.Info("Not speaking: pipeline context cancelled while the recording notice was said",
+			"gen", gen, "text_len", len(text))
 		return
 	}
 
@@ -3398,7 +3455,9 @@ func (ms *ManagedStream) handleInterrupt() {
 	}
 	// Synthesis finishes long before playback does, so "no turn in flight" does not mean "nothing
 	// playing": audio still on the caller's playout clock is being cut off too.
-	playingOut := ms.playout.gen == truthGen && ms.playout.end.After(now)
+	playingOut := (ms.playout.gen == truthGen || ms.playout.gen > ms.playoutStoppedGen) && ms.playout.end.After(now)
+	ms.settleRecordingNoticeOnInterruptLocked(truthGen, now)
+	ms.playoutStoppedGen = ms.playout.gen
 	ms.mu.Unlock()
 
 	ms.cancelPipeline()
@@ -3884,6 +3943,7 @@ func (ms *ManagedStream) Close() {
 	ms.closeOnce.Do(func() {
 		ms.isClosed.Store(true)
 		ms.flushEOUOutcome()
+		ms.logRecordingNoticeAtClose()
 
 		ms.cancelPipeline()
 		ms.cancel()
@@ -4345,7 +4405,8 @@ func (ms *ManagedStream) speakResponse(ctx context.Context, text string, gen int
 }
 
 // notHeardPrompt is what the agent says when the recogniser returned nothing for an utterance long
-// enough to have been real speech.
+// enough to have been real speech AND the model, asked to say it in its own words (not_heard.go), gave
+// nothing. Until 2026-12-22 it was said every time, which is how an agent came to repeat one sentence.
 //
 // Spoken in the caller's own language, because this fires precisely when recognition is struggling
 // — and on a Spanish call the recogniser's own failure mode is to emit English, which is the last
