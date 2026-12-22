@@ -424,6 +424,11 @@ type Config struct {
 	// answer is needed, the everyday word over the written one. Off: the section as before, byte for byte.
 	SpeakingRulesV2 bool
 
+	// DictatedFigures adds one exception to the section's "Numbers, dates and times as words, never digits": a number
+	// said digit by digit (a phone, a reference, a code) is written in figures, one at a time, and said back whole
+	// (spoken_figures.go), so the tool argument is a copy of what the caller heard. Off: the section byte for byte.
+	DictatedFigures bool
+
 	// SpeakingRulesV3 gives Spanish calls the third "# How you speak" (speaking_v3.go): spoken runs instead of short written
 	// sentences (no words cut and restarted since 2026-12-22). It wins over SpeakingRulesV2; other languages get the second section.
 	SpeakingRulesV3 bool
