@@ -273,3 +273,17 @@ func TestMaxTokensCapsAThinkingModel(t *testing.T) {
 		t.Fatalf("%v", p)
 	}
 }
+
+// A thinking-off Anthropic model has written a "<reasoning_effort>" marker past its own turn, into
+// the voice. Its requests end the turn there; other models' requests are left as they were.
+func TestAnthropicRequestsStopAtTheRunawayMarker(t *testing.T) {
+	haiku := NewOpenRouterLLM("k", "anthropic/claude-haiku-5.5", nil, "none")
+	stop, _ := haiku.payload(nil, nil, true)["stop"].([]string)
+	if len(stop) != 1 || stop[0] != "<reasoning_effort" {
+		t.Fatalf("stop = %v, want the runaway marker", haiku.payload(nil, nil, true)["stop"])
+	}
+	other := NewOpenRouterLLM("k", "deepseek/deepseek-v4.1-flash", nil, "")
+	if _, ok := other.payload(nil, nil, true)["stop"]; ok {
+		t.Fatal("a model that never wrote the marker got a stop sequence")
+	}
+}

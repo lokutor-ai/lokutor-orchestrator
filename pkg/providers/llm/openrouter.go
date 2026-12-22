@@ -98,6 +98,11 @@ func (l *OpenRouterLLM) payload(messages []orchestrator.Message, tools []orchest
 	p["provider"] = routing
 	if isAnthropicModel(l.model) {
 		withPromptCache(p)
+		// With thinking off the model has, twice in ~1,400 calls (2026-11-11 to 12-22), written a
+		// "<reasoning_effort>N</reasoning_effort>" marker of its own after a goodbye, and it went to the
+		// voice. The turn ends where that marker would begin. Accepted by all four hosts in the talker's
+		// order (Vertex Europe and US, Bedrock eu-west-1 and us-east-1; checked 2026-12-22).
+		p["stop"] = []string{runawayMarker}
 	}
 	if isGoogleModel(l.model) {
 		p["messages"] = withThoughtSignatures(messages)
@@ -115,6 +120,9 @@ func (l *OpenRouterLLM) payload(messages []orchestrator.Message, tools []orchest
 	}
 	return p
 }
+
+// runawayMarker opens the markup a thinking-off Anthropic model has written past its own turn.
+const runawayMarker = "<reasoning_effort"
 
 // isGoogleModel reports a Gemini model ("google/gemini-3.8-flash").
 func isGoogleModel(model string) bool { return strings.HasPrefix(strings.ToLower(model), "google/") }
