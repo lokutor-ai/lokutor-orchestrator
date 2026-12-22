@@ -64,3 +64,32 @@ func TestCallToolRunsTheHandlerAndChecksArguments(t *testing.T) {
 		t.Fatalf("handler not run: %q %q", res, got)
 	}
 }
+
+// The call a trial talker sent on 2026-12-22 (DeepSeek V4.1 Flash, 3 of 66 simulated calls): a booking with its required
+// phone empty. The tool is not run, and the model is told which argument is missing.
+func TestABookingWithAnEmptyRequiredPhoneIsNotRun(t *testing.T) {
+	tools := []Tool{{Type: "function", Function: map[string]interface{}{
+		"name": "book_visit",
+		"parameters": map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"date": map[string]interface{}{"type": "string"}, "name": map[string]interface{}{"type": "string"},
+				"phone": map[string]interface{}{"type": "string"}, "address": map[string]interface{}{"type": "string"},
+			},
+			"required": []interface{}{"date", "name", "phone", "address"},
+		},
+	}}}
+	o := &Orchestrator{toolHandlers: map[string]ToolHandler{}}
+	ran := false
+	o.RegisterTool("book_visit", func(string) (string, error) { ran = true; return `{"ok":true}`, nil })
+	for _, args := range []string{
+		`{"address":"Rúa Real 14","date":"2026-11-26","name":"Xoán Outeiro Rei","phone":""}`,
+		`{"address":"Rúa Real 14","date":"2026-11-26","name":"Xoán Outeiro Rei","phone":" "}`,
+		`{"address":"Rúa Real 14","date":"2026-11-26","name":"Xoán Outeiro Rei"}`,
+	} {
+		res, ok := o.CallTool(tools, "book_visit", args)
+		if !ok || ran || !strings.Contains(res, "missing or empty required arguments: phone") {
+			t.Fatalf("%s: ran %v, result %q", args, ran, res)
+		}
+	}
+}
