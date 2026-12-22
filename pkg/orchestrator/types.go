@@ -429,6 +429,12 @@ type Config struct {
 	// (spoken_figures.go), so the tool argument is a copy of what the caller heard. Off: the section byte for byte.
 	DictatedFigures bool
 
+	// SpokenLetters adds one line to the section: when the agent spells a name, a code or part of an e-mail address,
+	// each letter is written as its name in the call's language ("ka, o, uve doble"), since the voice garbles single
+	// letters between commas; initials inside a sentence stay as written and tool arguments keep the real characters
+	// (spoken_letters.go). Off: the section byte for byte.
+	SpokenLetters bool
+
 	// SpeakingRulesV3 gives Spanish calls the third "# How you speak" (speaking_v3.go): spoken runs instead of short written
 	// sentences (no words cut and restarted since 2026-12-22). It wins over SpeakingRulesV2; other languages get the second section.
 	SpeakingRulesV3 bool

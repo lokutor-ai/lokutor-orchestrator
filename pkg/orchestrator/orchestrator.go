@@ -458,6 +458,9 @@ func (o *Orchestrator) NewSessionWithDefaults(userID string) *ConversationSessio
 	if o.conf().DictatedFigures {
 		session.speaking |= rulesFigures // spoken_figures.go
 	}
+	if o.conf().SpokenLetters {
+		session.speaking |= rulesLetters // spoken_letters.go
+	}
 	session.languageNote = o.conf().PinnedLanguageNote
 	return session
 }
@@ -644,8 +647,8 @@ func (r speakingRules) section(langName string) string {
 // composeSystemPromptRules is composeSystemPrompt with the choice of "# How you speak"; rulesV1 renders exactly what
 // composeSystemPrompt always did.
 func composeSystemPromptRules(basePrompt string, lang Language, mem, callerRecord string, rules speakingRules) string {
-	figures := rules&rulesFigures != 0
-	rules &^= rulesFigures
+	figures, letters := rules&rulesFigures != 0, rules&rulesLetters != 0
+	rules &^= rulesFigures | rulesLetters
 	var full string
 	switch {
 	case languageIsPinned(lang) && rules != rulesV1:
@@ -657,6 +660,13 @@ func composeSystemPromptRules(basePrompt string, lang Language, mem, callerRecor
 		full = renderSystemPrompt(basePrompt, "the caller's own language", rules.section(""), autoLanguageSection)
 	default:
 		full = buildSystemPromptAutoLanguage(basePrompt)
+	}
+	if letters { // before the figures: both hang on the numbers rule, the figures' exception directly
+		name := ""
+		if languageIsPinned(lang) {
+			name = languageCodeToName(lang)
+		}
+		full = withSpokenLetters(full, name) // spoken_letters.go
 	}
 	if figures {
 		full = withDictatedFigures(full) // spoken_figures.go
