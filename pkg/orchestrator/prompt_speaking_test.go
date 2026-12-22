@@ -9,7 +9,7 @@ import (
 // examples said "uf, vaya" and "a ver" to Catalan callers (2026-11-26).
 func TestSpeakingRulesAreInTheCallsLanguage(t *testing.T) {
 	spanishOnly := []string{"uf, vaya", "a ver", "¿no?", "es que hoy no abrimos", "¿Hay algo más"}
-	englishOnly := []string{"I, I mean", "Great question!", "oh, nice"}
+	englishOnly := []string{"I guess", "Great question!", "oh, nice"}
 	catalan := buildSystemPrompt("persona", "Catalan")
 	for _, w := range append(spanishOnly, englishOnly...) {
 		if strings.Contains(catalan, w) {
@@ -71,5 +71,39 @@ func TestSpeakingRulesEveryLanguageShares(t *testing.T) {
 		if !strings.HasPrefix(s, "# How you speak\n") || strings.Contains(s, "%") {
 			t.Errorf("%q: section header or a format verb:\n%s", lang, s)
 		}
+	}
+}
+
+// No version of the speaking rules asks the agent to repeat a word or to cut one and start it again, and the third no
+// longer closes runs with "vamos" or "¿sabe?" (the owner, 2026-12-22, after a real call: "Y- y como solo…", and a register
+// too informal). Nothing forbids phrases either: the rules just stop asking, and keep the one rule they had against a
+// word said twice running.
+func TestSpeakingRulesDoNotAskForRestarts(t *testing.T) {
+	for _, lang := range []Language{LanguageEn, "es", "es-MX", "ca", "fr", "de", ""} {
+		for _, rules := range []speakingRules{rulesV1, rulesV2, rulesV3} {
+			prompt := composeSystemPromptRules("persona", lang, "", "", rules)
+			i := strings.Index(prompt, "# How you speak")
+			if i < 0 {
+				t.Fatalf("lang %q rules %d: no speaking section", lang, rules)
+			}
+			section := prompt[i:]
+			if j := strings.Index(section[1:], "\n# "); j >= 0 {
+				section = section[:j+1]
+			}
+			for _, asked := range []string{"repeat a word", "start a word again", "cut yourself off", "- y ", "y, y ", "I, I mean", "and, and then", "i, i després", "que- ", "el- el", "vamos", "The dash is how"} {
+				if strings.Contains(section, asked) {
+					t.Errorf("lang %q rules %d: the speaking rules still hold %q", lang, rules, asked)
+				}
+			}
+			if !strings.Contains(section, "twice in a row") {
+				t.Errorf("lang %q rules %d: the rule against a word said twice running is gone", lang, rules)
+			}
+			if strings.Contains(section, "twice in a row except") {
+				t.Errorf("lang %q rules %d: the rule against a word said twice running still makes an exception", lang, rules)
+			}
+		}
+	}
+	if v3 := speakingSectionV3("Spanish"); !strings.Contains(v3, "polite and professional") || strings.Contains(v3, "uf, vaya") {
+		t.Errorf("the third rules' register: %q", v3)
 	}
 }

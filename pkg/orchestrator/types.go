@@ -425,7 +425,7 @@ type Config struct {
 	SpeakingRulesV2 bool
 
 	// SpeakingRulesV3 gives Spanish calls the third "# How you speak" (speaking_v3.go): spoken runs instead of short written
-	// sentences, dash cut-offs ("y- y"). It wins over SpeakingRulesV2; other languages get the second section.
+	// sentences (no words cut and restarted since 2026-12-22). It wins over SpeakingRulesV2; other languages get the second section.
 	SpeakingRulesV3 bool
 
 	// PinnedLanguageNote puts a short note after the caller's words in every reply request of a call whose language is
