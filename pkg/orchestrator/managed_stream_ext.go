@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // toolHandlerResult carries the result of a server-side tool handler invocation,
@@ -572,7 +573,11 @@ func (ms *ManagedStream) runStreamingLLM(ctx context.Context, provider Streaming
 						spokenThisTry = append(spokenThisTry, seg)
 						firstChunkDone = true
 					}
-					rest := strings.TrimSpace(buf[flushEnd:])
+					// Only the space before the next sentence goes. A space at the END of what is left belongs between
+					// two words of that sentence, the second of which is in the next piece of the stream: trimmed, the
+					// voice was handed them as one word ("¿Me " + "oye bien?" spoken as "¿Meoye bien?"). In production
+					// 2 of 217 replies reached the voice one character shorter than the reply recorded (2026-12-21..23).
+					rest := strings.TrimLeftFunc(buf[flushEnd:], unicode.IsSpace)
 					pendingSentence.Reset()
 					pendingSentence.WriteString(rest)
 				}
