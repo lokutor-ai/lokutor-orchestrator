@@ -94,6 +94,7 @@ func (r *replayedRound) StreamComplete(ctx context.Context, messages []Message, 
 		sink.SetAnsweredBy(r.tokens.AnsweredBy())
 		sink.RecordCache(r.tokens.Cache())
 		sink.SetUpstream(r.tokens.Upstream())
+		sink.CopyFirstOutput(r.tokens)
 	}
 	if r.text != "" && onChunk != nil {
 		if err := onChunk(r.text); err != nil {

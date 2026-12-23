@@ -174,3 +174,73 @@ func TestChainRecordsWhichProviderAnswered(t *testing.T) {
 		t.Fatalf("sequential failover: answered by %q", got)
 	}
 }
+
+// The talker's chain since 2026-12-23: the same model on two hosts, then another model as the last resort.
+
+func TestChainLastResort_HedgeGoesToTheSecondHostNotTheOtherModel(t *testing.T) {
+	t.Setenv("LLM_HEDGE_MS", "100")
+	a := &fakeStreamer{name: "talker", firstAfter: 3 * time.Second, chunks: []string{"late"}}
+	b := &fakeStreamer{name: "talker", firstAfter: 50 * time.Millisecond, chunks: []string{"Segundo", " host."}}
+	c := &fakeStreamer{name: "other", firstAfter: 10 * time.Millisecond, chunks: []string{"otro modelo"}}
+	u := &orchestrator.TokenUsage{}
+	text, err := NewChainLLM("t", a, b, c).WithLastResort(2, time.Second).StreamComplete(
+		orchestrator.WithTokenUsage(context.Background(), u), nil, nil, func(string) error { return nil }, func(orchestrator.ToolCallEventData) error { return nil })
+	if err != nil || text != "Segundo host." || c.calls.Load() != 0 {
+		t.Fatalf("text=%q err=%v other.calls=%d", text, err, c.calls.Load())
+	}
+	if at, ms := u.FirstOutput(); at != 1 || ms < 140 || ms > 600 {
+		t.Fatalf("first output noted as attempt %d after %d ms, want attempt 1 after ~150 ms", at, ms)
+	}
+}
+
+func TestChainLastResort_WritesOnlyWhenBothHostsAreVeryLate(t *testing.T) {
+	t.Setenv("LLM_HEDGE_MS", "50")
+	a := &fakeStreamer{name: "talker", firstAfter: 3 * time.Second, chunks: []string{"late"}}
+	b := &fakeStreamer{name: "talker", firstAfter: 3 * time.Second, chunks: []string{"late too"}}
+	c := &fakeStreamer{name: "other", firstAfter: 20 * time.Millisecond, chunks: []string{"otro modelo"}}
+	chain := NewChainLLM("t", a, b, c).WithLastResort(2, 300*time.Millisecond)
+	text, _, took, err := collect(t, chain)
+	if err != nil || text != "otro modelo" {
+		t.Fatalf("text=%q err=%v", text, err)
+	}
+	if took < 300*time.Millisecond || took > 900*time.Millisecond {
+		t.Fatalf("the last resort answered after %v, want just past 300 ms", took)
+	}
+	if b.calls.Load() != 1 {
+		t.Fatalf("the second host was started %d times, want 1", b.calls.Load())
+	}
+}
+
+func TestChainLastResort_FailuresReachItAtOnce(t *testing.T) {
+	t.Setenv("LLM_HEDGE_MS", "500")
+	a := &fakeStreamer{name: "talker", firstAfter: 10 * time.Millisecond, err: errors.New("402")}
+	b := &fakeStreamer{name: "talker", firstAfter: 10 * time.Millisecond, err: errors.New("402")}
+	c := &fakeStreamer{name: "other", firstAfter: 20 * time.Millisecond, chunks: []string{"otro modelo"}}
+	text, _, took, err := collect(t, NewChainLLM("t", a, b, c).WithLastResort(2, 5*time.Second))
+	if err != nil || text != "otro modelo" || took > 400*time.Millisecond {
+		t.Fatalf("text=%q err=%v took=%v: two refusals must reach the last resort without waiting for any timer", text, err, took)
+	}
+}
+
+func TestChainLastResort_ASlowSecondHostStillLosesToTheFirst(t *testing.T) {
+	t.Setenv("LLM_HEDGE_MS", "50")
+	a := &fakeStreamer{name: "talker", firstAfter: 150 * time.Millisecond, chunks: []string{"primero"}}
+	b := &fakeStreamer{name: "talker", firstAfter: 3 * time.Second, chunks: []string{"segundo"}}
+	c := &fakeStreamer{name: "other", firstAfter: 10 * time.Millisecond, chunks: []string{"otro"}}
+	u := &orchestrator.TokenUsage{}
+	text, err := NewChainLLM("t", a, b, c).WithLastResort(2, time.Second).StreamComplete(
+		orchestrator.WithTokenUsage(context.Background(), u), nil, nil, func(string) error { return nil }, func(orchestrator.ToolCallEventData) error { return nil })
+	if at, _ := u.FirstOutput(); err != nil || text != "primero" || at != 0 || c.calls.Load() != 0 {
+		t.Fatalf("text=%q err=%v attempt=%d other.calls=%d", text, err, at, c.calls.Load())
+	}
+}
+
+func TestChainLastResort_OfTwoProvidersTheHedgeNeverStartsTheOtherModel(t *testing.T) {
+	t.Setenv("LLM_HEDGE_MS", "50")
+	a := &fakeStreamer{name: "talker", firstAfter: 250 * time.Millisecond, chunks: []string{"primero"}}
+	c := &fakeStreamer{name: "other", firstAfter: 10 * time.Millisecond, chunks: []string{"otro"}}
+	text, _, _, err := collect(t, NewChainLLM("t", a, c).WithLastResort(1, 2*time.Second))
+	if err != nil || text != "primero" || c.calls.Load() != 0 {
+		t.Fatalf("text=%q err=%v other.calls=%d", text, err, c.calls.Load())
+	}
+}

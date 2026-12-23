@@ -683,10 +683,14 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 				p, c = -1, -1
 			}
 			cache := r.Tokens.Cache()
+			attempt, firstMs := r.Tokens.FirstOutput()
 			ms.logger.Info("Speculative LLM run", "run", r.ID, "source", r.Source, "outcome", r.Outcome, "ms", r.Ms,
 				"prompt_tokens", p, "completion_tokens", c, "cached_tokens", cache.CachedTokens,
 				"cache_write_tokens", cache.CacheWriteTokens, "cost_usd", cache.CostUSD,
-				"answered_by", r.Tokens.AnsweredBy(), "upstream", r.Tokens.Upstream(), "transcript_chars", len(r.Transcript))
+				"answered_by", r.Tokens.AnsweredBy(), "upstream", r.Tokens.Upstream(),
+				// Which place of the chain produced the first output (0 the talker, 1 its hedge on the next host, from
+				// the last resort's place on another model) and how long after the request; -1 = not streamed.
+				"attempt", attempt, "first_token_ms", firstMs, "transcript_chars", len(r.Transcript))
 		})
 		if cfg.SpeculativePrerender {
 			// Render the opening segment's audio as soon as the speculative reply exists, which is
@@ -1239,9 +1243,10 @@ func (ms *ManagedStream) logTurnLatency() {
 		if p, c, t, ok := turnTokens.Snapshot(); ok {
 			promptTok, completionTok, totalTok = p, c, t
 		}
+		attempt, firstMs := turnTokens.FirstOutput()
 		ms.logTurnLatencyLine(e2e, hangover, sttQueue, stt, gate, confirmWait, joinWait, specAwait, gateOther,
 			ckShadow, ckGate, ckBarge, ckCache, ckEnterSpec, ckPreLLM, ckLock, specMissTail, llm,
-			turnTokens.AnsweredBy(), turnTokens.Upstream(), promptTok, completionTok, totalTok, turnTokens.Cache(), trimmed, folded,
+			turnTokens.AnsweredBy(), turnTokens.Upstream(), attempt, firstMs, promptTok, completionTok, totalTok, turnTokens.Cache(), trimmed, folded,
 			llmToTTS, ttsFirst, discarded, unaccounted, ttfa, sttSpeculative, gen, reaskKind, reaskEarly, specOutcome)
 	})
 }
@@ -1268,7 +1273,7 @@ func whenTokensSettled(u *TokenUsage, log func()) {
 
 func (ms *ManagedStream) logTurnLatencyLine(e2e, hangover, sttQueue, stt, gate, confirmWait, joinWait, specAwait, gateOther,
 	ckShadow, ckGate, ckBarge, ckCache, ckEnterSpec, ckPreLLM, ckLock, specMissTail, llm int64,
-	provider, upstream string, promptTok, completionTok, totalTok int, cache TokenCache, trimmed, folded int,
+	provider, upstream string, attempt int, firstTokenMs int64, promptTok, completionTok, totalTok int, cache TokenCache, trimmed, folded int,
 	llmToTTS, ttsFirst, discarded, unaccounted, ttfa int64, sttSpeculative bool, gen int, reaskKind string, reaskEarly int64,
 	specOutcome string) {
 	ms.logger.Info("turn latency",
@@ -1322,6 +1327,11 @@ func (ms *ManagedStream) logTurnLatencyLine(e2e, hangover, sttQueue, stt, gate, 
 		// The host behind a router (OpenRouter's "provider": "Google", "Amazon Bedrock") that served the
 		// turn's last request; "" where the provider names none.
 		"llm_upstream", upstream,
+		// The place in the chain of the provider whose output this is (0 the talker, 1 its hedge on the next host,
+		// then the last resort, another model) and its first output's delay after the request, for the turn's last
+		// streamed request (a speculative reply taken over included); -1 = none noted.
+		"llm_attempt", attempt,
+		"llm_first_token_ms", firstTokenMs,
 		"llm_prompt_tokens", promptTok,
 		"llm_completion_tokens", completionTok,
 		"llm_total_tokens", totalTok,

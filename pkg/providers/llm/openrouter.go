@@ -286,7 +286,16 @@ func (l *OpenRouterLLM) StreamComplete(ctx context.Context, messages []orchestra
 		arguments strings.Builder
 	}
 	toolCalls := make(map[int]*toolCallState)
-	upstreamSeen := false
+	// The host is recorded once this request's output is the reply's, not when its first chunk names it: a
+	// request that loses a chain's hedge names its host too, and 14 of 20 turns gpt-oss wrote on 2026-12-21..23
+	// were logged with the losing Haiku request's "Google".
+	upstream, upstreamNoted := "", false
+	noteUpstream := func() {
+		if upstream != "" && !upstreamNoted {
+			upstreamNoted = true
+			orchestrator.TokenUsageFrom(ctx).SetUpstream(upstream)
+		}
+	}
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -329,9 +338,8 @@ func (l *OpenRouterLLM) StreamComplete(ctx context.Context, messages []orchestra
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
-		if !upstreamSeen && chunk.Provider != "" {
-			upstreamSeen = true
-			orchestrator.TokenUsageFrom(ctx).SetUpstream(chunk.Provider)
+		if upstream == "" && chunk.Provider != "" {
+			upstream = chunk.Provider
 		}
 		// A provider failing after OpenRouter has answered 200 arrives as an error chunk. Before any
 		// output it is an ordinary failure, so the chain moves on; after output it ends the turn.
@@ -351,6 +359,7 @@ func (l *OpenRouterLLM) StreamComplete(ctx context.Context, messages []orchestra
 					return "", err
 				}
 			}
+			noteUpstream()
 		}
 		if turn.Ended() {
 			drained = true
@@ -391,8 +400,10 @@ func (l *OpenRouterLLM) StreamComplete(ctx context.Context, messages []orchestra
 			}); err != nil {
 				return "", err
 			}
+			noteUpstream()
 		}
 	}
+	noteUpstream()
 	return fullContent.String(), nil
 }
 

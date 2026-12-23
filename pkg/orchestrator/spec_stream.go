@@ -136,6 +136,7 @@ func (r *streamedRound) StreamComplete(ctx context.Context, messages []Message, 
 				sink.SetAnsweredBy(r.round.tokens.AnsweredBy())
 				sink.RecordCache(r.round.tokens.Cache())
 				sink.SetUpstream(r.round.tokens.Upstream())
+				sink.CopyFirstOutput(r.round.tokens)
 			}
 			return text.String(), streamErr
 		}

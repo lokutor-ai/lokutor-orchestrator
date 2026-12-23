@@ -97,6 +97,25 @@ type ChainLLM struct {
 	providers []orchestrator.LLMProvider
 	name      string
 	noHedge   bool
+	// lastFrom and lastAfter: see WithLastResort. lastFrom 0 = none.
+	lastFrom  int
+	lastAfter time.Duration
+}
+
+// WithLastResort marks providers[from:] as the chain's last resort: another model than the one asked for, which
+// writes a turn only when every provider before it has failed, or when none of them has produced output after
+// `after`. The hedge (LLM_HEDGE_MS) then never starts one of them: it starts the provider before, which is the
+// same model on another host.
+//
+// Why: with Claude Haiku 5.5 first and gpt-oss second, the hedge handed gpt-oss every turn whose first token
+// was slow, 1.2% of answered requests over 2026-12-04..23 and 5.6% on 12-22 and 12-23, in bursts on Vertex's
+// slow minutes; gpt-oss is the model the talker replaced on 2026-11-11 because it could not follow a
+// conversation. after <= 0 leaves the last resort to failures alone.
+func (c *ChainLLM) WithLastResort(from int, after time.Duration) *ChainLLM {
+	if from >= 1 && from < len(c.providers) {
+		c.lastFrom, c.lastAfter = from, after
+	}
+	return c
 }
 
 // WithoutHedge makes the chain move to the next provider only when one fails, never because its first token is
@@ -226,6 +245,7 @@ func (c *ChainLLM) streamHedged(
 	)
 	results := make(chan result, len(c.providers))
 	running := 0
+	began := time.Now()
 
 	// claim makes attempt i the winner if nobody has produced output yet, cancelling the rest.
 	claim := func(i int) bool {
@@ -234,6 +254,7 @@ func (c *ChainLLM) streamHedged(
 		if winner == -1 {
 			winner = i
 			orchestrator.TokenUsageFrom(ctx).SetAnsweredBy(c.providers[i].Name())
+			orchestrator.TokenUsageFrom(ctx).NoteFirstOutput(i, time.Since(began))
 			for j, cancel := range cancels {
 				if j != i && cancel != nil {
 					cancel()
@@ -304,18 +325,40 @@ func (c *ChainLLM) streamHedged(
 
 	start(0)
 	next := 1
+	// Two moments start a provider beside the ones running, while none has produced output: the hedge, for the
+	// provider right behind the first, and the last resort's (WithLastResort), for the first of another model.
+	// Without a last resort the hedge may start providers[1] whatever it is, as it always did.
+	hedgeTo := 1
+	if c.lastFrom >= 1 {
+		hedgeTo = c.lastFrom - 1
+	}
 	timer := time.NewTimer(hedge)
 	defer timer.Stop()
+	var lastC <-chan time.Time
+	if c.lastFrom >= 1 && c.lastAfter > 0 {
+		last := time.NewTimer(c.lastAfter)
+		defer last.Stop()
+		lastC = last.C
+	}
+	silent := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return winner == -1
+	}
 	var failed chainFailures
 	for {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-timer.C:
-			mu.Lock()
-			none := winner == -1
-			mu.Unlock()
-			if none && next < 2 {
+			if silent() && next == 1 && next <= hedgeTo {
+				start(next)
+				next++
+			}
+		case <-lastC:
+			lastC = nil
+			if silent() && next <= c.lastFrom {
+				next = c.lastFrom
 				start(next)
 				next++
 			}

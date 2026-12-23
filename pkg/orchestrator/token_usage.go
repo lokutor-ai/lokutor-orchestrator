@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Token accounting for language-model calls.
@@ -40,6 +41,11 @@ type TokenUsage struct {
 	// answeredBy is the provider a chain's turn came from. Since 2026-09-29 the second provider is a
 	// different model at a different price, so which one answered is part of what a turn cost and said.
 	answeredBy string
+	// attempt and firstOutput: which provider of a hedged chain produced the reply's first output (0 the first,
+	// 1 its hedge, ...) and how long after the request; attempt is -1 until one is noted. See NoteFirstOutput.
+	attempt     int
+	firstOutput time.Duration
+	noted       bool
 	// runOns are the replies a provider cut short because the model went on past its turn (see
 	// providers/llm oneTurn): what it said and did not get to say is part of what the turn said.
 	runOns []*RunOnCut
@@ -159,6 +165,46 @@ func (u *TokenUsage) AnsweredBy() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.answeredBy
+}
+
+// NoteFirstOutput records which provider of a chain produced a reply's first output (its place in the chain) and
+// how long after the request was made. It is what says how late the model's first token was and how often the
+// hedge or the last resort wrote the turn: until 2026-12-23 neither was logged, and the first-token time could
+// only be inferred from the turns the second provider had won. A later request (a tool round) overwrites.
+func (u *TokenUsage) NoteFirstOutput(attempt int, after time.Duration) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.attempt, u.firstOutput, u.noted = attempt, after, true
+}
+
+// FirstOutput is what NoteFirstOutput recorded: the chain place that answered and its first output's delay in
+// milliseconds, or -1, -1 when nothing was noted (a single provider, a reply that was not streamed).
+func (u *TokenUsage) FirstOutput() (attempt int, ms int64) {
+	if u == nil {
+		return -1, -1
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.noted {
+		return -1, -1
+	}
+	return u.attempt, u.firstOutput.Milliseconds()
+}
+
+// CopyFirstOutput carries from's note into u (a speculative reply taken over as the turn's).
+func (u *TokenUsage) CopyFirstOutput(from *TokenUsage) {
+	if u == nil || from == nil {
+		return
+	}
+	from.mu.Lock()
+	a, d, n := from.attempt, from.firstOutput, from.noted
+	from.mu.Unlock()
+	if n {
+		u.NoteFirstOutput(a, d)
+	}
 }
 
 // Record stores the counts a provider parsed. Later calls accumulate rather than overwrite: one
