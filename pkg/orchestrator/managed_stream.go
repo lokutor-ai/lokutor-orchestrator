@@ -748,7 +748,13 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 				gen := ms.payloadGen
 				ms.mu.Unlock()
 				// The recording notice comes first, as a segment of its own (speakText says it: recording_notice.go).
-				if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" {
+				if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" && o.conf().RecordingNoticeNatural {
+					// Inside the opening, after its first sentence (recording_notice_natural.go).
+					ms.mu.Lock()
+					said := ms.replyWithNoticeLocked(gen, msg)
+					ms.mu.Unlock()
+					ms.session.AddMessage("assistant", said)
+				} else if notice != "" {
 					ms.session.AddMessage("assistant", notice+" "+msg)
 				} else {
 					ms.session.AddMessage("assistant", msg)
@@ -764,7 +770,7 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 			if realTurn() {
 				return
 			}
-			if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" {
+			if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" && !o.conf().RecordingNoticeNatural {
 				ms.session.AddMessage("assistant", notice)
 			}
 			ms.session.mu.RLock()
@@ -3152,6 +3158,8 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 	// Whatever the agent says first begins with the recording notice, and so does the reply after a notice that was
 	// cut (recording_notice.go). A no-op for the notice's own call here: its generation is already saying it.
 	ms.speakRecordingNoticeIfDue(ctx, gen)
+	// Or, said inside the agent's own words (Config.RecordingNoticeNatural), it is part of this text.
+	text = ms.weaveRecordingNotice(gen, text)
 	if ctx.Err() != nil {
 		ms.logger.Info("Not speaking: pipeline context cancelled while the recording notice was said",
 			"gen", gen, "text_len", len(text))

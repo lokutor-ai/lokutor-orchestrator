@@ -372,6 +372,12 @@ type Config struct {
 	// into an unlawful one.
 	RecordingNotice string
 
+	// RecordingNoticeNatural says the notice inside the agent's own first words instead of as a sentence of its own
+	// before them (recording_notice_natural.go): after the first sentence of whatever the agent says first, in the same
+	// synthesis, or before it when that sentence is a question the other person would answer over the notice. The
+	// account of whether it was heard, the one restart and the log lines are the same. Off by default.
+	RecordingNoticeNatural bool
+
 	// OpeningMessage, when non-empty, is spoken verbatim as the bot's first
 	// turn and no LLM call is made at all. This is opt-in: a customer who
 	// wants a scripted first line gets exactly that line every time, and the

@@ -636,6 +636,7 @@ func (ms *ManagedStream) SetTransportPausesOnBargeIn(v bool) {
 func (ms *ManagedStream) emitBotResponse(text string) {
 	ms.mu.Lock()
 	gen := ms.payloadGen
+	text = ms.replyWithNoticeLocked(gen, text) // the reply as it is said, with a recording notice inside it
 	ms.lastReply = replyRecord{gen: gen, text: text}
 	ms.mu.Unlock()
 	ms.emitWithGen(BotResponse, text, gen)
@@ -643,6 +644,7 @@ func (ms *ManagedStream) emitBotResponse(text string) {
 
 func (ms *ManagedStream) emitBotResponseWithGen(text string, gen int) {
 	ms.mu.Lock()
+	text = ms.replyWithNoticeLocked(gen, text)
 	ms.lastReply = replyRecord{gen: gen, text: text}
 	ms.mu.Unlock()
 	ms.emitWithGen(BotResponse, text, gen)
@@ -673,7 +675,7 @@ func (ms *ManagedStream) spokenTruthLocked(now time.Time) (tr TruncatedResponse,
 	switch {
 	case ms.mergeOnConfirm:
 		tr.Spoken = ""
-	case complete && emitted && (sameWords(text, tr.Full) || sameWords(ms.withoutNoticeLocked(gen, text), tr.Full)):
+	case complete && emitted && (sameWords(text, tr.Full) || sameWords(ms.withoutNoticeLocked(gen, text), ms.withoutNoticeLocked(gen, tr.Full))):
 		tr.Spoken = strings.TrimSpace(tr.Full)
 	default:
 		tr.Spoken = withInterruptionMark(text)
@@ -818,6 +820,9 @@ func (ms *ManagedStream) commitStreamedReply(ctx context.Context, gen int, respo
 			return
 		}
 		if response != "" {
+			ms.mu.Lock()
+			response = ms.replyWithNoticeLocked(gen, response) // as it was said, a recording notice inside it
+			ms.mu.Unlock()
 			ms.session.AddMessage("assistant", response)
 			ms.emitBotResponseWithGen(response, gen)
 		}

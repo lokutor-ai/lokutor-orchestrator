@@ -391,6 +391,16 @@ func (o *Orchestrator) SetOpeningMessage(msg string) {
 	o.cfg.Store(&c)
 }
 
+// SetRecordingNoticeNatural sets Config.RecordingNoticeNatural: the notice is said inside the agent's first words
+// (recording_notice_natural.go).
+func (o *Orchestrator) SetRecordingNoticeNatural(on bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	c := *o.conf()
+	c.RecordingNoticeNatural = on
+	o.cfg.Store(&c)
+}
+
 // SetRecordingNotice sets the consent disclosure spoken verbatim at the very
 // start of a recorded call. Set it only when the call is actually being
 // recorded: announcing a recording that is not happening is its own problem.

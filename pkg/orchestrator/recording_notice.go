@@ -41,6 +41,10 @@ type recordingNotice struct {
 	// settled: the latest start's outcome is known. heard: they heard it to its end.
 	settled bool
 	heard   bool
+	// woven: the latest start is inside the agent's own words (Config.RecordingNoticeNatural,
+	// recording_notice_natural.go): its segment holds those words too. placed: a segment's text has it.
+	woven  bool
+	placed bool
 }
 
 // armRecordingNotice gives the stream its notice. Only an agent that speaks first says one, as before.
@@ -71,7 +75,7 @@ func (ms *ManagedStream) noticeSegmentLocked() *spokenSegment {
 // isNoticeSegmentLocked reports whether seg of gen's timeline is the recording notice (ms.mu held).
 func (ms *ManagedStream) isNoticeSegmentLocked(gen int, seg *spokenSegment) bool {
 	n := &ms.notice
-	return n.said > 0 && !n.pending && n.gen == gen && seg.id == n.segID
+	return n.said > 0 && !n.woven && !n.pending && n.gen == gen && seg.id == n.segID // a woven notice's segment is the agent's words too
 }
 
 // withoutNoticeLocked is text without the notice gen's reply began with (ms.mu held).
@@ -79,6 +83,9 @@ func (ms *ManagedStream) withoutNoticeLocked(gen int, text string) string {
 	n := &ms.notice
 	if n.said == 0 || n.gen != gen || n.text == "" {
 		return text
+	}
+	if n.woven {
+		return withoutWovenNotice(text, n.text)
 	}
 	t := strings.TrimSpace(text)
 	if rest, ok := strings.CutPrefix(t, n.text); ok {
@@ -96,20 +103,24 @@ func (ms *ManagedStream) settleRecordingNoticeLocked(at time.Time, why string) {
 	}
 	n.settled = true
 	var heardFor, sched time.Duration
+	wovenHeard := false
 	if seg := ms.noticeSegmentLocked(); seg != nil {
 		heardFor, sched = seg.heardBefore(at), seg.sched
+		wovenHeard = n.woven && wovenNoticeHeard(seg, n.text, at)
 	}
 	n.pending = false
 	if sched <= 0 {
+		n.woven, n.placed = false, false
 		// None of it reached the transport (the caller was speaking, the turn was cancelled): that was not a start.
 		n.said--
 		ms.logger.Warn("Recording notice not said: none of it reached the caller",
 			"gen", n.gen, "why", why, "starts_so_far", n.said)
 		return
 	}
-	if heardFor >= sched-segmentTailGrace(sched) {
+	if heardFor >= sched-segmentTailGrace(sched) || wovenHeard {
 		n.heard = true
-		ms.logger.Info("Recording notice heard in full", "gen", n.gen, "start", n.said, "ms", sched.Milliseconds())
+		ms.logger.Info("Recording notice heard in full", "gen", n.gen, "start", n.said, "ms", sched.Milliseconds(),
+			"inside_reply", n.woven, "heard_ms", heardFor.Milliseconds())
 		return
 	}
 	if n.said >= recordingNoticeAttempts {
@@ -163,13 +174,17 @@ func (ms *ManagedStream) recordingNoticeDueLocked(gen int, now time.Time) string
 	}
 	n.said++
 	n.gen, n.segID, n.pending, n.settled = gen, -1, true, false
-	ms.logger.Info("Recording notice: saying it", "gen", gen, "start", n.said)
+	n.woven, n.placed = false, false
+	ms.logger.Info("Recording notice: saying it", "gen", gen, "start", n.said, "inside_reply", ms.orch.conf().RecordingNoticeNatural)
 	return n.text
 }
 
 // speakRecordingNoticeIfDue says the notice at the head of gen when it is due. runLLMAndTTS calls it before asking the
 // model, so the notice plays while the reply is made; speakText calls it for every other way a reply starts.
 func (ms *ManagedStream) speakRecordingNoticeIfDue(ctx context.Context, gen int) {
+	if ms.orch.conf().RecordingNoticeNatural {
+		return // said inside the reply's first words (weaveRecordingNotice)
+	}
 	ms.mu.Lock()
 	text := ""
 	if ms.recordingNoticePlayingLocked(gen, time.Now()).IsZero() {
@@ -185,6 +200,9 @@ func (ms *ManagedStream) speakRecordingNoticeIfDue(ctx context.Context, gen int)
 // started, not interrupted, and its audio not yet out (ms.mu held).
 func (ms *ManagedStream) recordingNoticePlayingLocked(gen int, now time.Time) time.Time {
 	n := &ms.notice
+	if n.woven {
+		return time.Time{} // inside a reply: that reply's own rules hold, nothing waits behind it
+	}
 	if n.said == 0 || n.settled || n.heard || gen <= n.gen || ms.playout.gen <= ms.playoutStoppedGen {
 		return time.Time{}
 	}
@@ -289,7 +307,7 @@ func (ms *ManagedStream) holdBehindRecordingNotice(ctx context.Context, gen int)
 	for ctx.Err() == nil {
 		ms.mu.Lock()
 		playing := false
-		if seg := ms.noticeSegmentLocked(); seg != nil && ms.notice.gen == gen && len(seg.intervals) > 0 {
+		if seg := ms.noticeSegmentLocked(); seg != nil && !ms.notice.woven && ms.notice.gen == gen && len(seg.intervals) > 0 {
 			playing = seg.intervals[len(seg.intervals)-1].end.After(time.Now())
 		}
 		talking := ms.vadSpeaking
