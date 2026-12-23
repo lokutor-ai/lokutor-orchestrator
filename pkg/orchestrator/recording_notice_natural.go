@@ -108,3 +108,36 @@ func (ms *ManagedStream) replyWithNoticeLocked(gen int, text string) string {
 	woven, _ := weaveNotice(text, notice)
 	return woven
 }
+
+// WeaveNotice is weaveNotice for a host that writes a reply's text itself.
+func WeaveNotice(text, notice string) string {
+	woven, _ := weaveNotice(text, notice)
+	return woven
+}
+
+// Sentences is text cut at its sentence ends, as the stream cuts a reply (an abbreviation's or a number's full stop is
+// not an end), without joining short ones.
+func Sentences(text string) []string {
+	done, rest := CompleteSentences(text)
+	if rest != "" {
+		done = append(done, rest)
+	}
+	return done
+}
+
+// CompleteSentences is the sentences of buf that are known to have ended, and what follows them: a text still being
+// written may end in a sentence that goes on.
+func CompleteSentences(buf string) (done []string, rest string) {
+	rest = strings.TrimSpace(buf)
+	for rest != "" {
+		end := nextFlushPoint(rest, false, false, 0, 1)
+		if end <= 0 || end >= len(rest) {
+			break
+		}
+		if s := strings.TrimSpace(rest[:end]); s != "" {
+			done = append(done, s)
+		}
+		rest = strings.TrimSpace(rest[end:])
+	}
+	return done, rest
+}

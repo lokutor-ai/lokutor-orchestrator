@@ -233,3 +233,18 @@ func TestNaturalNoticeNeverSaidIsLogged(t *testing.T) {
 		t.Fatalf("no evidence:\n%s", log.dump())
 	}
 }
+
+func TestSentences(t *testing.T) {
+	got := Sentences("¡Hola! Soy Marta, de Clínica Sol. Le atiende el Sr. López a las 4 p.m. ¿Le va bien")
+	want := []string{"¡Hola!", "Soy Marta, de Clínica Sol.", "Le atiende el Sr. López a las 4 p.m.", "¿Le va bien"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Sentences = %q, want %q", got, want)
+	}
+	done, rest := CompleteSentences("Hola. Soy Marta y")
+	if !reflect.DeepEqual(done, []string{"Hola."}) || rest != "Soy Marta y" {
+		t.Fatalf("CompleteSentences = %q, %q", done, rest)
+	}
+	if done, rest := CompleteSentences("Hola."); len(done) != 0 || rest != "Hola." {
+		t.Fatalf("a text that may go on is not known to have ended: %q, %q", done, rest)
+	}
+}
