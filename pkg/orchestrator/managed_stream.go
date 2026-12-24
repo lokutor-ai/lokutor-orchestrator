@@ -234,6 +234,8 @@ type ManagedStream struct {
 	bg backgroundGuard
 	// unconfirmed is the evidence of speech-level caller audio the VAD did not confirm (unconfirmed_speech.go).
 	unconfirmed unconfirmedSpeech
+	// shortReply follows a one-word reply too short for the VAD's onset (short_reply_recovery.go).
+	shortReply shortReplyTracker
 	// lastVoicedAt is the last frame on which the VAD saw speech. The VAD
 	// hangover sits between this and userSpeechEnd.
 	lastVoicedAt time.Time
@@ -975,6 +977,7 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 		}
 	}
 	ms.noteUnconfirmedSpeech(audioChunk16k, isSpeaking, time.Now())
+	ms.noteShortReply(chunk, audioChunk16k, isSpeaking, state, time.Now())
 	if ms.turno != nil {
 		ms.feedTurno(audioChunk16k)
 	}

@@ -70,6 +70,22 @@ func (ms *ManagedStream) Closing() {
 	}
 }
 
+// Reopened takes Closing back: after the goodbye the other person said something that was not one, the agent answered
+// and did not end the call again, so the call goes on (the host's decision; it has dropped its own hang-up). The agent
+// checks in on a silent caller again and the host hears of silence as before.
+func (ms *ManagedStream) Reopened() {
+	if ms == nil {
+		return
+	}
+	ms.mu.Lock()
+	was := ms.callClosing
+	ms.callClosing = false
+	ms.mu.Unlock()
+	if was {
+		ms.logger.Info("Call no longer closing: silence check-ins again")
+	}
+}
+
 func (ms *ManagedStream) closing() bool {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()

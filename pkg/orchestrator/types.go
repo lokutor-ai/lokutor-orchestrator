@@ -425,6 +425,11 @@ type Config struct {
 	// those words wait for the caller's next turn, which may never come.
 	AnswerShortReplies bool
 
+	// RecoverShortReplies hands the recogniser a one-word reply too short for the VAD's onset: a sound at the caller's
+	// own speech level that the VAD scored as a voice but did not confirm, heard while the caller has the floor
+	// (short_reply_recovery.go). Off: such a sound is logged and never transcribed.
+	RecoverShortReplies bool
+
 	// SpeakingRulesV2 gives the call's system prompt the second "# How you speak" (speaking_v2.go): short sentences
 	// joined the way people join them out loud, a comma only where a person would breathe, a question only when an
 	// answer is needed, the everyday word over the written one. Off: the section as before, byte for byte.
