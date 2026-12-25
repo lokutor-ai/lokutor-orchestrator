@@ -111,7 +111,7 @@ func (ms *ManagedStream) askToSayAgain(ctx context.Context, heard time.Duration,
 	ms.mu.Lock()
 	gen := ms.payloadGen
 	said := ms.withoutNoticeLocked(gen, ms.synthesizedTextLocked(gen)) // its own words, not a recording notice before them
-	superseded := ms.responseTrigger != responseTriggerFor(notHeardTrigger) || ms.vadSpeaking
+	superseded := ms.responseTrigger != responseTriggerFor(notHeardTrigger) || ms.callerSpeakingLocked()
 	if said != "" {
 		if r := []rune(said); len(r) > notHeardSaidMax {
 			said = strings.TrimSpace(string(r[:notHeardSaidMax]))

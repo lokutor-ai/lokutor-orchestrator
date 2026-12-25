@@ -219,7 +219,7 @@ func (f *arrivalFeed) start(ms *ManagedStream, ctx context.Context, gen int, voi
 				}
 			}
 			ms.mu.Lock()
-			talking := ms.vadSpeaking
+			talking := ms.callerSpeakingLocked()
 			ms.mu.Unlock()
 			if talking {
 				// The caller is speaking over the reply: this sentence goes through speakText's own check (discarded

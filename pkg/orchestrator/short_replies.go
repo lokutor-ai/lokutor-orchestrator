@@ -89,7 +89,7 @@ func (ms *ManagedStream) answerShortReply(gen int, opening bool) {
 			ms.mu.Unlock()
 			return
 		}
-		busy := ms.vadSpeaking || ms.inflightUtterances > 0 || ms.pendingBargeIn || ms.held.Load() ||
+		busy := ms.callerSpeakingLocked() || ms.inflightUtterances > 0 || ms.pendingBargeIn || ms.held.Load() ||
 			ms.state == StateSpeaking || ms.state == StateProcessing || (ms.playout.gen == gen && ms.playout.end.After(now))
 		if busy {
 			quietSince = now
@@ -124,7 +124,7 @@ func (ms *ManagedStream) resumeOrSayTheRest(ctx context.Context) {
 	now := time.Now()
 	ms.mu.Lock()
 	gen, lost := ms.payloadGen, ""
-	if ms.answersShortReplies() && ms.pendingBargeIn && ms.pendingBargeGen == gen && !ms.vadSpeaking &&
+	if ms.answersShortReplies() && ms.pendingBargeIn && ms.pendingBargeGen == gen && !ms.callerSpeakingLocked() &&
 		(gen == 0 || ms.echoLoop.resayGen != gen) && !ms.replyWillResumeLocked(now) {
 		lost = ms.lostReplyLocked(gen, now)
 	}

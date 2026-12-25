@@ -310,7 +310,7 @@ func (ms *ManagedStream) holdBehindRecordingNotice(ctx context.Context, gen int)
 		if seg := ms.noticeSegmentLocked(); seg != nil && !ms.notice.woven && ms.notice.gen == gen && len(seg.intervals) > 0 {
 			playing = seg.intervals[len(seg.intervals)-1].end.After(time.Now())
 		}
-		talking := ms.vadSpeaking
+		talking := ms.callerSpeakingLocked()
 		ms.mu.Unlock()
 		if !playing || !talking {
 			break

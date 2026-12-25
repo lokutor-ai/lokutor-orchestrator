@@ -45,7 +45,7 @@ func (ms *ManagedStream) deadAirGuardFire(seq int, committed time.Time) {
 	switch {
 	case ms.utteranceSeq != seq:
 		why = "newer_utterance"
-	case ms.vadSpeaking || ms.pendingBargeIn:
+	case ms.callerSpeakingLocked() || ms.pendingBargeIn:
 		why = "caller_talking"
 	case !ms.ttsFirstChunkTime.IsZero() && !ms.ttsFirstChunkTime.Before(committed):
 		why = "" // the reply is out: nothing to do, nothing to log

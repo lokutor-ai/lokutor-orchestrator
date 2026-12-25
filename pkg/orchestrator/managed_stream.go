@@ -179,7 +179,10 @@ type ManagedStream struct {
 	userSpeakingSince time.Time
 	userSpeechEnd     time.Time
 
-	vadSpeaking   bool
+	vadSpeaking bool
+	// speechHeld: the voice vadSpeaking reports is held back as background (background_speech.go), so it is not the
+	// caller speaking. Written with vadSpeaking, in one step, under mu; read through callerSpeakingLocked.
+	speechHeld    bool
 	vadDiagChunks int
 
 	pipelineCancel context.CancelFunc
@@ -954,9 +957,12 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 	}
 
 	isSpeaking := ms.vad.IsSpeaking()
-	ms.vadSpeaking = isSpeaking
 	// Speech far quieter than the caller's own is held back from the floor (background_speech.go). Off: false, false.
 	bgHeld, bgUpgrade := ms.backgroundHold(event, isSpeaking, state)
+	// Both at once: a reply about to be spoken on its own goroutine must not see the voice before the verdict on it.
+	ms.mu.Lock()
+	ms.vadSpeaking, ms.speechHeld = isSpeaking, bgHeld
+	ms.mu.Unlock()
 
 	// Echo correlation's near-end feed runs regardless of whether Turno is loaded, same reasoning
 	// as noteFarEndEcho in emitFrames — resample once, feed both.
@@ -1079,7 +1085,7 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 		ms.takeFloor(now)
 	}
 
-	ms.backchannelAfterVAD(chunk, isSpeaking, time.Now())
+	ms.backchannelAfterVAD(chunk, isSpeaking && !bgHeld, time.Now()) // a held voice is not the caller's speech
 
 	if isSpeaking {
 		ms.updateActivity()
@@ -1672,7 +1678,10 @@ func (ms *ManagedStream) resolvePendingBargeInFor(fromUtterance bool) {
 	// call would take the !pendingBargeIn branch and force StateIdle, ending the
 	// response it was supposed to resume, and frames arriving in the meantime
 	// would be dropped rather than held.
-	if ms.vadSpeaking {
+	//
+	// A voice held back as background is not the caller still talking: the reply resumes under it, and a held voice
+	// that turns out to be the caller's barges in as any other (takeFloor).
+	if ms.callerSpeakingLocked() {
 		ms.state = StateListening
 		ms.mu.Unlock()
 		return
@@ -3133,8 +3142,13 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 	// Abandon rather than queue. This response answers a turn the caller has
 	// already moved on from, and the utterance they are speaking now will
 	// produce its own.
+	//
+	// Not for a voice held back as background (background_speech.go): it is dropped at its end and produces no reply,
+	// so discarding this one for it left the caller in silence. If it turns out loud enough to
+	// be the caller, it barges in on whatever is playing by then (takeFloor).
 	ms.mu.Lock()
-	userTalking := ms.vadSpeaking
+	userTalking := ms.callerSpeakingLocked()
+	heldVoice := ms.vadSpeaking && ms.speechHeld
 	ms.mu.Unlock()
 	if userTalking && ms.holdBehindRecordingNotice(ctx, gen) {
 		// The reply waited behind its recording notice while there was sound on the line (recording_notice.go).
@@ -3144,7 +3158,7 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 			return
 		}
 		ms.mu.Lock()
-		userTalking = ms.vadSpeaking
+		userTalking = ms.callerSpeakingLocked()
 		ms.mu.Unlock()
 	}
 	if userTalking {
@@ -3166,6 +3180,10 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 		ms.logger.Info("Discarding generated response: caller started speaking again before playback began",
 			"gen", gen, "text_len", len(text), "discarded_ms_total", discarded)
 		return
+	}
+	if heldVoice {
+		ms.logger.Info("Background speech: the reply is spoken over a voice held back as background",
+			"gen", gen, "text_len", len(text))
 	}
 
 	// Whatever the agent says first begins with the recording notice, and so does the reply after a notice that was
