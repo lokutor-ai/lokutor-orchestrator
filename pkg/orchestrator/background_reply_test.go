@@ -32,7 +32,7 @@ const (
 
 // bgReplyStream is bgStream with the agent waiting and a model that answers on demand; the caller has just asked
 // something (their own level, -23 dBFS) and the model has been asked for the reply.
-func bgReplyStream(t *testing.T, db float64) (*ManagedStream, *bgScriptVAD, *bgGatedLLM, *bgEvents) {
+func bgReplyStream(t *testing.T, db float64, on bool) (*ManagedStream, *bgScriptVAD, *bgGatedLLM, *bgEvents) {
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.SilenceTimeout = 0
@@ -40,7 +40,7 @@ func bgReplyStream(t *testing.T, db float64) (*ManagedStream, *bgScriptVAD, *bgG
 	cfg.SpeculativeLLM = false
 	cfg.AdaptivePacing = false
 	cfg.FirstSpeaker = FirstSpeakerUser
-	cfg.BackgroundSpeechDb = db
+	cfg.BackgroundSpeechDb, cfg.ReplyOverBackground = db, on
 	vad, logs := &bgScriptVAD{}, &capLogger{}
 	llm := &bgGatedLLM{asked: make(chan struct{}), open: make(chan struct{})}
 	orch := NewWithAllLayers(&bgCountingSTT{}, llm, fixedAudioTTS{}, vad, cfg, logs)
@@ -69,10 +69,10 @@ func bgWait(what func() bool) bool {
 	return what()
 }
 
-// The call of 2026-12-25: the caller's turn ends, a voice 20 dB under theirs starts while the reply is being made and
+// The caller's turn ends, a voice 20 dB under theirs starts while the reply is being made and
 // is still going when it is ready. The reply is spoken; the voice is dropped at its end and changes nothing.
 func TestReplyIsSpokenOverAHeldBackgroundVoice(t *testing.T) {
-	stream, vad, llm, ev := bgReplyStream(t, 15)
+	stream, vad, llm, ev := bgReplyStream(t, 15, true)
 	bgFeed(stream, vad, bgTone(0.0005, 300, 16000), false, "")
 	bgFeed(stream, vad, bgTone(0.01, 200, 16000), true, VADSpeechStart)
 	close(llm.open)
@@ -95,7 +95,7 @@ func TestReplyIsSpokenOverAHeldBackgroundVoice(t *testing.T) {
 
 // A held voice that gets as loud as the caller while the reply plays is the caller: the normal barge-in.
 func TestHeldVoiceThatTurnsOutToBeTheCallerBargesIn(t *testing.T) {
-	stream, vad, llm, ev := bgReplyStream(t, 15)
+	stream, vad, llm, ev := bgReplyStream(t, 15, true)
 	bgFeed(stream, vad, bgTone(0.0005, 300, 16000), false, "")
 	bgFeed(stream, vad, bgTone(0.005, 100, 16000), true, VADSpeechStart)
 	close(llm.open)
@@ -115,7 +115,7 @@ func TestHeldVoiceThatTurnsOutToBeTheCallerBargesIn(t *testing.T) {
 
 // Loud enough before the reply is ready: the caller has gone on, and the reply to their earlier words is discarded.
 func TestHeldVoiceUpgradedBeforeTheReplyStillDiscardsIt(t *testing.T) {
-	stream, vad, llm, ev := bgReplyStream(t, 15)
+	stream, vad, llm, ev := bgReplyStream(t, 15, true)
 	bgFeed(stream, vad, bgTone(0.0005, 300, 16000), false, "")
 	bgFeed(stream, vad, bgTone(0.005, 100, 16000), true, VADSpeechStart)
 	bgFeed(stream, vad, bgTone(0.08, 200, 16000), true, "")
@@ -125,15 +125,22 @@ func TestHeldVoiceUpgradedBeforeTheReplyStillDiscardsIt(t *testing.T) {
 	}
 }
 
-// The caller resuming at their own level discards the reply, with the guard on; and with it off so does any voice, the
-// quiet one included: as before.
+// The caller resuming at their own level discards the reply. With the guard off so does any voice, the quiet one
+// included; with ReplyOverBackground off so does a voice the guard holds: as before.
 func TestReplyIsDiscardedWhenTheCallerResumes(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		db, amp float64
-	}{{"guard on, the caller", 15, 0.08}, {"guard off, the caller", 0, 0.08}, {"guard off, a quiet voice", 0, 0.01}} {
+		on      bool
+	}{
+		{"on, the caller", 15, 0.08, true},
+		{"on, guard off, the caller", 0, 0.08, true},
+		{"on, guard off, a quiet voice", 0, 0.01, true},
+		{"off, the caller", 15, 0.08, false},
+		{"off, a held voice", 15, 0.01, false},
+	} {
 		t.Run(c.name, func(t *testing.T) {
-			stream, vad, llm, ev := bgReplyStream(t, c.db)
+			stream, vad, llm, ev := bgReplyStream(t, c.db, c.on)
 			bgFeed(stream, vad, bgTone(0.0005, 300, 16000), false, "")
 			bgFeed(stream, vad, bgTone(c.amp, 200, 16000), true, VADSpeechStart)
 			close(llm.open)
@@ -141,8 +148,42 @@ func TestReplyIsDiscardedWhenTheCallerResumes(t *testing.T) {
 				t.Fatalf("the reply was not discarded (logs %v)", ev.msgs())
 			}
 			if ev.has(AudioChunk) {
-				t.Fatal("the agent spoke over the caller")
+				t.Fatal("the agent spoke over the voice")
 			}
 		})
+	}
+}
+
+// bgVoicedVAD says how long it has been quiet, as the listener's sounds ask: never, while it hears speech.
+type bgVoicedVAD struct{ *bgScriptVAD }
+
+func (bgVoicedVAD) SilenceFrames() int { return 0 }
+
+// Every gate asks callerSpeakingLocked, and the listener's sounds count speech, from what handleAudio wrote: a held voice
+// is the caller speaking with ReplyOverBackground off, and is not with it on.
+func TestHeldVoiceCountsAsTheCallerUnlessOn(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		stream, vad, llm, _ := bgReplyStream(t, 15, on)
+		cfg := stream.orch.GetConfig()
+		cfg.Backchannels = true
+		stream.orch.UpdateConfig(cfg)
+		stream.vad = bgVoicedVAD{vad}
+		bgFeed(stream, vad, bgTone(0.0005, 300, 16000), false, "")
+		speech := func() time.Duration { stream.bc.mu.Lock(); defer stream.bc.mu.Unlock(); return stream.bc.speech }
+		before := speech()
+		bgFeed(stream, vad, bgTone(0.01, 200, 16000), true, VADSpeechStart)
+		stream.mu.Lock()
+		heard, caller := stream.vadSpeaking, stream.callerSpeakingLocked()
+		stream.mu.Unlock()
+		if !stream.bg.watching || !heard {
+			t.Fatalf("on=%v: the voice is not held (watching %v, heard %v)", on, stream.bg.watching, heard)
+		}
+		if caller == on {
+			t.Errorf("on=%v: the held voice counts as the caller speaking: %v", on, caller)
+		}
+		if counted := speech() > before; counted == on {
+			t.Errorf("on=%v: the held voice counts towards a listener's sound: %v", on, counted)
+		}
+		close(llm.open)
 	}
 }

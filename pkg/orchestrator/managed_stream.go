@@ -181,7 +181,8 @@ type ManagedStream struct {
 
 	vadSpeaking bool
 	// speechHeld: the voice vadSpeaking reports is held back as background (background_speech.go), so it is not the
-	// caller speaking. Written with vadSpeaking, in one step, under mu; read through callerSpeakingLocked.
+	// caller speaking. Always false with Config.ReplyOverBackground off. Written with vadSpeaking, in one step, under mu;
+	// read through callerSpeakingLocked.
 	speechHeld    bool
 	vadDiagChunks int
 
@@ -960,8 +961,9 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 	// Speech far quieter than the caller's own is held back from the floor (background_speech.go). Off: false, false.
 	bgHeld, bgUpgrade := ms.backgroundHold(event, isSpeaking, state)
 	// Both at once: a reply about to be spoken on its own goroutine must not see the voice before the verdict on it.
+	heldNotCaller := bgHeld && ms.orch.conf().ReplyOverBackground
 	ms.mu.Lock()
-	ms.vadSpeaking, ms.speechHeld = isSpeaking, bgHeld
+	ms.vadSpeaking, ms.speechHeld = isSpeaking, heldNotCaller
 	ms.mu.Unlock()
 
 	// Echo correlation's near-end feed runs regardless of whether Turno is loaded, same reasoning
@@ -1085,7 +1087,7 @@ func (ms *ManagedStream) handleAudio(chunk []byte) {
 		ms.takeFloor(now)
 	}
 
-	ms.backchannelAfterVAD(chunk, isSpeaking && !bgHeld, time.Now()) // a held voice is not the caller's speech
+	ms.backchannelAfterVAD(chunk, isSpeaking && !heldNotCaller, time.Now()) // a held voice is not the caller's speech
 
 	if isSpeaking {
 		ms.updateActivity()
@@ -3143,9 +3145,9 @@ func (ms *ManagedStream) speakTextWith(ctx context.Context, text string, gen int
 	// already moved on from, and the utterance they are speaking now will
 	// produce its own.
 	//
-	// Not for a voice held back as background (background_speech.go): it is dropped at its end and produces no reply,
-	// so discarding this one for it left the caller in silence. If it turns out loud enough to
-	// be the caller, it barges in on whatever is playing by then (takeFloor).
+	// Not for a voice held back as background (Config.ReplyOverBackground): it is dropped at its end and produces no reply,
+	// so discarding this one for it left the caller in silence. If it turns out loud enough to be the caller, it barges
+	// in on whatever is playing by then (takeFloor).
 	ms.mu.Lock()
 	userTalking := ms.callerSpeakingLocked()
 	heldVoice := ms.vadSpeaking && ms.speechHeld

@@ -430,6 +430,12 @@ type Config struct {
 	// (short_reply_recovery.go). Off: such a sound is logged and never transcribed.
 	RecoverShortReplies bool
 
+	// ReplyOverBackground speaks the reply to the caller while a voice held back as background (BackgroundSpeechDb) is
+	// still going: such a voice is not the caller speaking for anything that asks (callerSpeakingLocked,
+	// background_speech.go). Off: any voice the VAD hears as a reply is about to play discards it, the held one too,
+	// though nobody then answers the caller.
+	ReplyOverBackground bool
+
 	// SpeakingRulesV2 gives the call's system prompt the second "# How you speak" (speaking_v2.go): short sentences
 	// joined the way people join them out loud, a comma only where a person would breathe, a question only when an
 	// answer is needed, the everyday word over the written one. Off: the section as before, byte for byte.

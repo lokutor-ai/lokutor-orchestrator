@@ -288,10 +288,10 @@ func (ms *ManagedStream) backgroundHold(event *VADEvent, isSpeaking bool, state 
 
 // callerSpeakingLocked reports whether the caller is speaking now, as the reply's side asks it (ms.mu held): the VAD
 // hears a voice and it is not held back as background. ms.bg.watching is the audio goroutine's own; speechHeld is its
-// copy for everybody else. Off, or with the client marking speech itself: vadSpeaking. The silence check-in
-// (monitorInactivity) reads vadSpeaking on purpose: with the agent waiting, the safety valve may be about to take the
-// held voice as the caller's, and a check-in would talk over it. So do the opening's waits: nothing is held before the
-// caller's first accepted turn.
+// copy for everybody else. With Config.ReplyOverBackground or the guard off, or with the client marking speech itself:
+// vadSpeaking. The silence check-in (monitorInactivity) reads vadSpeaking on purpose: with the agent waiting, the safety
+// valve may be about to take the held voice as the caller's, and a check-in would talk over it. So do the opening's
+// waits: nothing is held before the caller's first accepted turn.
 func (ms *ManagedStream) callerSpeakingLocked() bool { return ms.vadSpeaking && !ms.speechHeld }
 
 // dropBackground decides, at the VAD's end, whether the segment that just ended is someone else's: still watched,
