@@ -837,6 +837,11 @@ type ConversationSession struct {
 	speaking speakingRules
 	// languageNote is Config.PinnedLanguageNote when the session was made (NewSessionWithDefaults): ReplyNotes.
 	languageNote bool
+	// languagesSection replaces the open language block of a session with no pinned language (SetCallerLanguages).
+	languagesSection string
+	// callerLanguages names them, and heardLanguage is the one the caller was last heard in (nil or "": not known).
+	callerLanguages []string
+	heardLanguage   func() Language
 	// stepPrompt is the step message's content (SetStepPrompt), "" for none.
 	stepPrompt string
 }

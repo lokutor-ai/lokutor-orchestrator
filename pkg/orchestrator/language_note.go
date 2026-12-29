@@ -23,14 +23,24 @@ func pinnedLanguageNote(langName string) string {
 }
 
 // ReplyNotes is what goes after the conversation in a request for the agent's reply: the pinned-language note when the
-// session has it (Config.PinnedLanguageNote) and its language is pinned, else nothing.
+// session has it (Config.PinnedLanguageNote) and its language is pinned, the caller's-language note when the session has a
+// list of languages (SetCallerLanguages), else nothing.
 func (s *ConversationSession) ReplyNotes() []Message {
 	if s == nil {
 		return nil
 	}
 	s.mu.RLock()
-	on, lang := s.languageNote, s.CurrentLanguage
+	on, lang, names, heard := s.languageNote, s.CurrentLanguage, s.callerLanguages, s.heardLanguage
 	s.mu.RUnlock()
+	if len(names) > 1 && !languageIsPinned(lang) { // caller_languages.go
+		now := ""
+		if heard != nil {
+			if l := heard(); languageIsPinned(l) {
+				now = languageCodeToName(l)
+			}
+		}
+		return []Message{{Role: "user", Content: callerLanguageNote(names, now)}}
+	}
 	if !on || !languageIsPinned(lang) {
 		return nil
 	}

@@ -596,10 +596,10 @@ the language that text mentions.`
 func (o *Orchestrator) SetSystemPrompt(session *ConversationSession, prompt string) {
 	session.mu.Lock()
 	session.basePrompt = prompt
-	lang, mem, rec, rules := session.CurrentLanguage, session.UserMemory, session.CallerRecord, session.speaking
+	full := session.composeLocked(prompt)
 	session.mu.Unlock()
 
-	session.setSystemMessage(composeSystemPromptRules(prompt, lang, mem, rec, rules))
+	session.setSystemMessage(full)
 }
 
 // SetCallerRecord gives the agent what the customer's CRM knows about the caller. The lookup runs
@@ -609,12 +609,8 @@ func (o *Orchestrator) SetSystemPrompt(session *ConversationSession, prompt stri
 func (o *Orchestrator) SetCallerRecord(session *ConversationSession, record string) {
 	session.mu.Lock()
 	session.CallerRecord = strings.TrimSpace(record)
-	base, lang, mem, rec, rules := session.basePrompt, session.CurrentLanguage, session.UserMemory, session.CallerRecord, session.speaking
 	session.mu.Unlock()
-	if base == "" {
-		return
-	}
-	session.setSystemMessage(composeSystemPromptRules(base, lang, mem, rec, rules))
+	session.rerenderSystemPrompt()
 }
 
 // composeSystemPrompt renders the full system message. It is the single place the language section
@@ -708,7 +704,7 @@ func (o *Orchestrator) SetLanguage(session *ConversationSession, lang Language) 
 	for i, msg := range session.Context {
 		if msg.Role == "system" {
 			if session.basePrompt != "" {
-				session.Context[i].Content = composeSystemPromptRules(session.basePrompt, lang, session.UserMemory, session.CallerRecord, session.speaking)
+				session.Context[i].Content = session.composeLocked(session.basePrompt)
 				log.Printf("[orchestrator] language set to %q — system prompt rebuilt", string(lang))
 			} else {
 				// No base prompt recorded — this system message was not built by
