@@ -503,7 +503,10 @@ func (ms *ManagedStream) runStreamingLLM(ctx context.Context, provider Streaming
 	// message carrying the calls has words (2026-10-15).
 	var saidBeforeCalls strings.Builder
 	// heldSentence is a finished sentence not handed to the voice yet, in a conversation with steps (SetMoveTools).
-	holds, heldSentence := ms.orch.hasMoveTools(), ""
+	// waiting: the caller has asked for time (GiveTime), so a silent tool's call says the agent stays quiet, and what the
+	// model writes with it is a note about that ("[El cliente sigue buscando]", Claude Haiku 5.5, 3 of 160), not words.
+	waiting := ms.givingTime()
+	holds, heldSentence := waiting || ms.orch.hasMoveTools(), ""
 	speakHeld := func() {
 		if heldSentence != "" {
 			ttsQueue <- heldSentence
@@ -595,7 +598,7 @@ func (ms *ManagedStream) runStreamingLLM(ctx context.Context, provider Streaming
 				hasToolCalls = true
 				ms.emit(ToolCall, tc)
 
-				if holds && ms.orch.isMoveTool(tc.Name) {
+				if holds && (ms.orch.isMoveTool(tc.Name) || waiting && ms.orch.isSilentTool(tc.Name)) {
 					// The next step speaks: what is not being said yet is left unsaid, and out of the conversation.
 					tail := strings.TrimSpace(pendingSentence.String())
 					pendingSentence.Reset()

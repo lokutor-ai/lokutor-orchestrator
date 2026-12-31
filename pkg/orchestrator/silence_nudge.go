@@ -154,10 +154,14 @@ func (ms *ManagedStream) llmMessagesBare(transcript string) []Message {
 		}
 		ms.mu.Lock()
 		asked := ms.checkInsUnanswered - 1 // this one is counted already (runLLMAndTTS)
+		given := ms.givenTime
 		ms.mu.Unlock()
 		note := silenceCheckInInstruction(timeout)
 		if asked > 0 {
 			note = silenceCheckInAgainInstruction(timeout, asked)
+		}
+		if given > 0 {
+			note = givenTimeCheckInInstruction(max(given, timeout), asked)
 		}
 		msgs = append(msgs, Message{Role: "user", Content: note})
 	}

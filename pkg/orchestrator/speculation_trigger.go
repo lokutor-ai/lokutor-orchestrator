@@ -262,6 +262,7 @@ func (ms *ManagedStream) trySpeculativeResponse(ctx context.Context, transcript 
 	ms.payloadGen++
 	gen := ms.payloadGen
 	ms.turnTokens = specTokens
+	ms.givenTimeNow = false // give_time.go: a caller's turn, as in runLLMAndTTS
 	ms.mu.Unlock()
 	defer rCancel()
 	ms.noteSpecOutcome("used", true)
