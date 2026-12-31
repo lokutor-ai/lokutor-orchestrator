@@ -24,13 +24,19 @@ import "strings"
 // figures. With it, the same 11 scenarios six times each: phone right 43 of 47 (Spanish 24 of 24, Catalan 6 of 6,
 // Galician 6 of 6, English 5 of 5), final booking fully right 44 of 54 (32 before). Basque stayed at 2 of 6: the model
 // reads "zortzi bat" (eight one) as eight, says the eight digits back, and books what it said. About 0.6 more agent
-// turns a call (the read-back). Off: every section byte for byte as before.
+// turns a call (the read-back).
+//
+// Slower (2026-12-31, Dani: a number being written down has to come slowly, in the voice's own way, not stretched audio):
+// the live voice pk5 says "9 1 0. 7 8 2. 8 9 9." 1.17x as long as the run and "9, 1, 0, 7…" 1.34x (12 takes a form, 3
+// voices). Without the sentence the model answers "más despacio" with nine paragraphs, dots or words. Off: every section byte for byte as before.
 const (
 	numbersRule = "- Numbers, dates and times as words, never digits."
 	figuresRule = " The one exception is a number said digit by digit (a phone, an account or reference number, a code):" +
 		" that one is always figures, never words. Every time you say one, theirs or yours, write one figure at a time with" +
 		" a space between them and nothing else, as in 6 1 2 3 4 5. Your voice reads each figure out. When they dictate" +
-		" one, say all of it back once you have it, before you use it."
+		" one, say all of it back once you have it, before you use it. When they are writing yours down or ask for it" +
+		" slower, a full stop after every two or three figures slows your voice, as in 6 1 2. 3 4 5. and if that is still too" +
+		" fast for them, a comma after every figure, as in 6, 1, 2, 3, 4, 5. Never mention how you write it."
 )
 
 // rulesFigures is the bit of a session's speakingRules that adds figuresRule to its section.

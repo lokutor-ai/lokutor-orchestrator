@@ -130,6 +130,16 @@ func (o *Orchestrator) endsSilently(calls []toolExchange) bool {
 	return silent
 }
 
+// onlySilentTools reports whether every call of a round was a silent tool's, none of them failed.
+func (o *Orchestrator) onlySilentTools(calls []toolExchange) bool {
+	for _, c := range calls {
+		if !o.isSilentTool(c.TC.Name) || strings.HasPrefix(strings.TrimSpace(c.Result), `{"error"`) {
+			return false
+		}
+	}
+	return len(calls) > 0
+}
+
 func (o *Orchestrator) isSilentTool(name string) bool {
 	o.mu.RLock()
 	defer o.mu.RUnlock()

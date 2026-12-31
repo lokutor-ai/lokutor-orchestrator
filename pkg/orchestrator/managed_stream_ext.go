@@ -737,7 +737,8 @@ func (ms *ManagedStream) runStreamingLLM(ctx context.Context, provider Streaming
 		}
 		said := strings.TrimSpace(alreadySaid + " " + saidBeforeCalls.String() + " " + response)
 		ms.recordToolExchange(said, toolResults)
-		silent := ms.orch.endsSilently(toolResults)
+		// A silent tool may ask for a few words ("continue"): said with the call already, they are not asked for again.
+		silent := ms.orch.endsSilently(toolResults) || said != "" && ms.orch.onlySilentTools(toolResults)
 		if silent && said == "" {
 			ms.logger.Info("Turn ends with nothing said: the agent keeps listening", "gen", gen, "tools", len(toolResults))
 			ms.mu.Lock()
