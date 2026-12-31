@@ -12,15 +12,17 @@ import (
 // check-in knows what it is interrupting.
 
 // GiveTime makes the silence check-in wait d, counted from now and between check-ins, and reports whether the caller was
-// already being waited for. It lasts until the agent answers a later turn of the caller's: neither the words said with it
-// nor a check-in of its own ends it, since the caller is still busy.
+// already being waited for. The words said with it and check-ins leave it as it is, since the caller is still busy, and so
+// does one spoken answer: people who are looking for something talk to themselves ("where did I put it?") or ask where it
+// is, and go on looking. It ends when the agent speaks in a second turn after that, or uses a tool that is not a silent one
+// (they gave what was asked for).
 func (ms *ManagedStream) GiveTime(d time.Duration) (already bool) {
 	if ms == nil || d <= 0 {
 		return false
 	}
 	ms.mu.Lock()
 	already = ms.givenTime > 0
-	ms.givenTime, ms.givenTimeNow = d, true
+	ms.givenTime, ms.givenTimeTurns = d, 0
 	ms.updateActivity()
 	ms.mu.Unlock()
 	ms.logger.Info("The caller asked for time", "wait_ms", d.Milliseconds(), "already", already)
@@ -34,10 +36,10 @@ func (ms *ManagedStream) givingTime() bool {
 	return ms.givenTime > 0
 }
 
-// endGivenTimeOnSpeech ends it once the agent speaks in a turn after the one that asked, unless it is checking in.
+// endGivenTimeOnSpeech ends it once the agent speaks in the caller's second turn since they asked, unless it is checking in.
 func (ms *ManagedStream) endGivenTimeOnSpeech(gen int) {
 	ms.mu.Lock()
-	ended := ms.givenTime > 0 && !ms.givenTimeNow && gen != ms.checkInGen
+	ended := ms.givenTime > 0 && ms.givenTimeTurns > 1 && gen != ms.checkInGen
 	if ended {
 		ms.givenTime = 0
 	}
@@ -45,6 +47,21 @@ func (ms *ManagedStream) endGivenTimeOnSpeech(gen int) {
 	if ended {
 		ms.logger.Info("The time the caller asked for is over: the conversation goes on")
 	}
+}
+
+// endGivenTimeOnTools ends it when the agent goes to work on what the caller said (calls beside a silent one leave it).
+func (ms *ManagedStream) endGivenTimeOnTools(calls []toolExchange) {
+	if ms.orch == nil {
+		return
+	}
+	for _, c := range calls {
+		if ms.orch.isSilentTool(c.TC.Name) {
+			return
+		}
+	}
+	ms.mu.Lock()
+	ms.givenTime = 0
+	ms.mu.Unlock()
 }
 
 // silenceWaitLocked is how long the caller may be silent before a check-in (ms.mu held).

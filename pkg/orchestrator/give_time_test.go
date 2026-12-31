@@ -35,18 +35,29 @@ func TestGiveTimeHoldsTheCheckInUntilTheAgentAnswers(t *testing.T) {
 	if wait() != time.Minute {
 		t.Fatal("the check-in ended the wait")
 	}
-	ms.givenTimeNow = false // the caller's next turn
+	ms.givenTimeTurns++ // the caller's next turn
 	if !ms.GiveTime(time.Minute) {
 		t.Fatal("not already waiting") // still busy: silent
 	}
-	ms.endGivenTimeOnSpeech(8)
+	ms.givenTimeTurns++
+	ms.endGivenTimeOnSpeech(8) // "¿dónde lo habré puesto?", answered: they go on looking
 	if wait() != time.Minute {
-		t.Fatal("ended while they are busy")
+		t.Fatal("one answer ended the wait")
 	}
-	ms.givenTimeNow = false
-	ms.endGivenTimeOnSpeech(9) // the agent answers them
+	ms.givenTimeTurns++
+	ms.endGivenTimeOnSpeech(9) // the conversation goes on
 	if wait() != short {
 		t.Fatal("still waiting after the conversation went on")
+	}
+	ms.GiveTime(time.Minute)
+	ms.orch = &Orchestrator{silentTools: map[string]bool{"give_time": true}}
+	ms.recordToolExchange("", []toolExchange{{TC: ToolCallEventData{Name: "give_time"}}})
+	if wait() != time.Minute {
+		t.Fatal("ended by the tool that gave it")
+	}
+	ms.recordToolExchange("", []toolExchange{{TC: ToolCallEventData{Name: "identify_customer"}}})
+	if wait() != short {
+		t.Fatal("still waiting after they gave the number")
 	}
 	ms.GiveTime(3 * time.Second) // never shorter than the agent's own
 	if wait() != short {

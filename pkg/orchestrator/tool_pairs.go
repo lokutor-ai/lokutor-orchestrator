@@ -20,6 +20,7 @@ func (ms *ManagedStream) recordToolExchange(content string, calls []toolExchange
 	if len(calls) == 0 {
 		return
 	}
+	ms.endGivenTimeOnTools(calls)
 	tcData := make([]interface{}, 0, len(calls))
 	for _, c := range calls {
 		tcData = append(tcData, map[string]interface{}{
