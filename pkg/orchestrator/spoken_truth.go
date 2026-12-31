@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Spoken truth: what the caller actually heard, and what they actually said.
@@ -924,6 +926,27 @@ func acceptMerged(merged, continuation string) bool {
 	return merged != "" && countWords(spaceSentences(merged)) > countWords(continuation)
 }
 
+// acceptRespelled reports whether a joint transcription with too few words for acceptMerged is still the whole of both
+// halves: a name spelled with pauses comes back a letter or two at a time ("M, O." + "2R."), and heard whole it is one word
+// ("MORR"), so counting words threw away the better hearing every time (2026-12-31, French names). Letters and digits are
+// counted instead: more of them than in the continuation, at least half of both halves' (a letter's name can be longer than
+// the letter: "deux R" is "RR"), and not merely one of the halves again.
+func acceptRespelled(merged, previous, continuation string) bool {
+	m, p, c := lettersOf(merged), lettersOf(previous), lettersOf(continuation)
+	n := utf8.RuneCountInString
+	return n(m) > n(c) && 2*n(m) >= n(p)+n(c) && !strings.Contains(p, m) && !strings.Contains(c, m)
+}
+
+// lettersOf is s's letters and digits, in lower case.
+func lettersOf(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
+}
+
 var sentenceRunTogether = regexp.MustCompile(`([.?!])([¿¡\p{L}])`)
 
 // spaceSentences puts a space between sentences the recogniser wrote without one ("Hola.¿Qué").
@@ -953,6 +976,8 @@ type jointTranscription struct {
 	// (maybeSpeculateSTT), so it is usually finished before the turn needs it and the hangover seed
 	// already asked the model for these words.
 	speculative bool
+	// respelled: Config.JoinRespelled, the letters' rule beside the words' one.
+	respelled bool
 }
 
 // result is the joint pass's text and error once it has finished, and nothing while it is still
@@ -974,7 +999,11 @@ func (j *jointTranscription) result() (string, error) {
 // accepts any joint text, and one that lost the held words would replace them. Only call it once done is
 // closed.
 func (j *jointTranscription) accepted(own string, lang Language) string {
-	if j.err != nil || !acceptMerged(j.text, own) || countWords(spaceSentences(j.text)) < countWords(j.base.transcript) {
+	if j.err != nil {
+		return ""
+	}
+	words := acceptMerged(j.text, own) && countWords(spaceSentences(j.text)) >= countWords(j.base.transcript)
+	if !words && !(j.respelled && acceptRespelled(j.text, j.base.transcript, own)) {
 		return ""
 	}
 	return restoreQuestionMark(spaceSentences(j.text), lang)
@@ -1007,6 +1036,7 @@ func (ms *ManagedStream) startJointTranscription(ctx context.Context, base *comm
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
+	j.respelled = ms.orch.conf().JoinRespelled
 	lang := ms.session.GetCurrentLanguage()
 	go func() {
 		defer close(j.done)

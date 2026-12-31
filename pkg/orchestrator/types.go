@@ -430,6 +430,10 @@ type Config struct {
 	// (short_reply_recovery.go). Off: such a sound is logged and never transcribed.
 	RecoverShortReplies bool
 
+	// JoinRespelled lets the two halves of a turn heard together stand for them when they come back in fewer words but as
+	// many letters: a name or a code spelled with pauses (acceptRespelled).
+	JoinRespelled bool
+
 	// ReplyOverBackground speaks the reply to the caller while a voice held back as background (BackgroundSpeechDb) is
 	// still going: such a voice is not the caller speaking for anything that asks (callerSpeakingLocked,
 	// background_speech.go). Off: any voice the VAD hears as a reply is about to play discards it, the held one too,

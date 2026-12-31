@@ -644,6 +644,34 @@ func TestProcessUtterance_EnglishShortReplyWithTheFloorIsATurn(t *testing.T) {
 
 // The recogniser writes a joint transcription's sentences with no space between them; that is still
 // more words than the continuation alone.
+func TestAcceptRespelled(t *testing.T) {
+	for _, c := range []struct {
+		merged, previous, continuation string
+		want                           bool
+	}{
+		{"MORR", "M, O.", "2R.", true},
+		{"MORREALE.", "M, O, deux R.", "E, A, L, E.", true},
+		{"MORRE.", "M, O, deux R.", "E.", true},
+		{"0647", "06", "47", true},
+		{"Kerguélen KERGU.", "Kerguélen, K, E, R, G.", "U.", true},
+		{"Oh", "Gracias.", "Gracias.", false},
+		{"Quiero reservar.", "Quiero reservar", "una mesa", false}, // the second half lost
+		{"una mesa", "Quiero reservar", "una mesa", false},         // the first half lost
+		{"", "M", "O", false},
+	} {
+		if got := acceptRespelled(c.merged, c.previous, c.continuation); got != c.want {
+			t.Errorf("%q from %q + %q: %v", c.merged, c.previous, c.continuation, got)
+		}
+	}
+	j := &jointTranscription{base: &committedUtterance{transcript: "M, O."}, text: "MORR"}
+	if j.accepted("2R.", "fr") != "" {
+		t.Error("off, the words' rule alone decides")
+	}
+	if j.respelled = true; j.accepted("2R.", "fr") != "MORR" {
+		t.Error("on, a spelled name heard whole is used")
+	}
+}
+
 func TestAcceptMergedSentencesRunTogether(t *testing.T) {
 	if !acceptMerged("Hola.¿Qué hora abre la oficina mañana?", "¿Qué hora abre la oficina mañana?") {
 		t.Fatal(`"Hola.¿Qué hora…" joins both halves and must be accepted`)
