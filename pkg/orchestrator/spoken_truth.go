@@ -713,6 +713,20 @@ func (ms *ManagedStream) withdrawUnheardReply(gen int, response string) {
 	ms.emitWithGen(BotResponseTruncated, tr, gen)
 }
 
+// withdrawUnsaidOpening is withdrawUnheardReply for a fixed opening, whose generation is 0 (replyUnheardLocked cannot
+// tell it from none): the caller was already talking, or its synthesis failed, and no audio of it was made.
+func (ms *ManagedStream) withdrawUnsaidOpening(gen int, said string) {
+	ms.mu.Lock()
+	unsaid := ms.payloadGen == gen && ms.truthAppliedGen != gen && ms.synthesizedTextLocked(gen) == ""
+	ms.mu.Unlock()
+	if !unsaid || ms.ctx.Err() != nil {
+		return
+	}
+	tr := TruncatedResponse{Full: said, Emitted: true}
+	ms.applySpokenTruthToContext(gen, tr)
+	ms.emitWithGen(BotResponseTruncated, tr, gen)
+}
+
 // synthesizedTextLocked is the text of every segment of gen that reached the transport (ms.mu held):
 // the provisional record of a reply whose pipeline was cancelled before it committed itself.
 func (ms *ManagedStream) synthesizedTextLocked(gen int) string {

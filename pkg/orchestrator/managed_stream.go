@@ -757,19 +757,23 @@ func NewManagedStream(ctx context.Context, o *Orchestrator, session *Conversatio
 				ms.state = StateSpeaking
 				gen := ms.payloadGen
 				ms.mu.Unlock()
+				said := msg
 				// The recording notice comes first, as a segment of its own (speakText says it: recording_notice.go).
 				if notice := strings.TrimSpace(o.conf().RecordingNotice); notice != "" && o.conf().RecordingNoticeNatural {
 					// Inside the opening, after its first sentence (recording_notice_natural.go).
 					ms.mu.Lock()
-					said := ms.replyWithNoticeLocked(gen, msg)
+					said = ms.replyWithNoticeLocked(gen, msg)
 					ms.mu.Unlock()
-					ms.session.AddMessage("assistant", said)
 				} else if notice != "" {
-					ms.session.AddMessage("assistant", notice+" "+msg)
-				} else {
-					ms.session.AddMessage("assistant", msg)
+					said = notice + " " + msg
 				}
+				ms.session.AddMessage("assistant", said)
+				// Announced like any other reply. It was not: the page's captions and every stored transcript had a
+				// fixed opening only when the caller cut it (the interruption wrote what was heard), never when it was
+				// said whole.
+				ms.emitBotResponseWithGen(said, gen)
 				ms.speakText(ms.ctx, msg, gen)
+				ms.withdrawUnsaidOpening(gen, said)
 				return
 			}
 
